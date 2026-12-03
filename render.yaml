@@ -1,0 +1,26 @@
+# Render Blueprint: New → Blueprint → выберите этот репозиторий.
+services:
+  - type: web
+    name: exotic-cup
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SHEET_ID
+        sync: false
+      - key: GOOGLE_CREDS_FILE
+        value: /etc/secrets/service_account.json
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_CHAT_ID
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: KEEPALIVE_SECONDS
+        value: "600"

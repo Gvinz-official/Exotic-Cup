@@ -22,7 +22,7 @@ def _connect():
         raise DbError(503, "База данных не настроена")
     kwargs = {} if "sslmode=" in DATABASE_URL else {"sslmode": "require"}
     try:
-        return psycopg.connect(DATABASE_URL, autocommit=True, connect_timeout=15,
+        return psycopg.connect(DATABASE_URL, autocommit=True, connect_timeout=15, prepare_threshold=None,
                                row_factory=dict_row, **kwargs)
     except psycopg.OperationalError as exc:
         raise DbError(503, "База данных недоступна, попробуйте через минуту") from exc
