@@ -1,0 +1,12 @@
+# секреты: никогда не коммитить
+.env
+service_account.json
+*.pem
+# локальные данные и мусор
+teams.json
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+.venv/
+shots/
