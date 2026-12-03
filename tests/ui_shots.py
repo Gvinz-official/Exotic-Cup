@@ -33,9 +33,9 @@ def handler(route, request):
     if path == "/":
         return route.fulfill(body=(ROOT / "static/index.html").read_bytes(), content_type="text/html")
     if path == "/admin":
-        return route.fulfill(body=(ROOT / "static/admin.html").read_bytes(), content_type="text/html")
+        return route.fulfill(body=(ROOT / "pages/admin.html").read_bytes(), content_type="text/html")
     if path == "/login":
-        return route.fulfill(body=(ROOT / "static/login.html").read_bytes(), content_type="text/html")
+        return route.fulfill(body=(ROOT / "pages/login.html").read_bytes(), content_type="text/html")
     if path == "/api/status":
         return route.fulfill(json=STATE["status"])
     if path == "/api/register":

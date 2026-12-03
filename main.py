@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import os
+import time
 import urllib.request
 from contextlib import asynccontextmanager
 
@@ -14,15 +15,16 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request  # noqa: E402
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Request  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
 import db  # noqa: E402
 import keepalive  # noqa: E402
-from roster import validate_roster  # noqa: E402
-from security import LoginLimiter, check_session, client_ip, make_session, verify_init_data  # noqa: E402
+from roster import clean_text, validate_roster  # noqa: E402
+from security import (LoginLimiter, check_session, client_ip, make_session,  # noqa: E402
+                      session_key, verify_init_data)
 from sheets import Sheets  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -31,8 +33,9 @@ log = logging.getLogger("exotic")
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 ADMIN_CHAT_ID = os.getenv("ADMIN_CHAT_ID", "")
-SESSION_SECRET = os.getenv("SESSION_SECRET") or hashlib.sha256(
-    f"exotic:{ADMIN_PASSWORD}:{BOT_TOKEN}".encode()).hexdigest()
+SESSION_SECRET = session_key(os.getenv("SESSION_SECRET") or hashlib.sha256(
+    f"exotic:{BOT_TOKEN}".encode()).hexdigest(), ADMIN_PASSWORD)
+SESSIONS_VALID_FROM = {"t": 0.0}  # «Выйти» отзывает все сессии, выданные раньше
 COOKIE = "ec_admin"
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "1") != "0"
 SESSION_TTL = 12 * 3600
@@ -139,19 +142,16 @@ def api_register(data: Registration, bg: BackgroundTasks):
         raise HTTPException(403, str(exc))
     try:
         players = validate_roster(data.players)
+        team_name = clean_text(data.team_name, 2, 40, "Название команды")
+        captain = clean_text(data.captain, 2, 60, "Капитан")
+        contact = clean_text(data.contact, 3, 60, "Связь с капитаном")
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    for field, value in (("Название", data.team_name), ("Капитан", data.captain),
-                         ("Контакт", data.contact)):
-        if len(value.strip()) < 2:
-            raise HTTPException(422, f"{field}: слишком коротко")
     tg_id = int(user["id"])
-    res = db.register(data.team_name, data.captain, data.contact, players, tg_id,
-                      user.get("username"))
+    res = db.register(team_name, captain, contact, players, tg_id, user.get("username"))
     bg.add_task(mirror_new_team, tg_id)
     bg.add_task(notify_admin, f"🛡 Новая команда #{res['place']}/{res['max_teams']}: "
-                              f"{data.team_name.strip()} (капитан {data.captain.strip()}, "
-                              f"{data.contact.strip()})")
+                              f"{team_name} (капитан {captain}, {contact})")
     return {"ok": True, "place": res["place"], "total": res["total"], "max_teams": res["max_teams"]}
 
 
@@ -162,7 +162,8 @@ def request_ip(request: Request) -> str:
 
 
 def is_admin(request: Request) -> bool:
-    return bool(ADMIN_PASSWORD) and check_session(request.cookies.get(COOKIE, ""), SESSION_SECRET)
+    return bool(ADMIN_PASSWORD) and check_session(request.cookies.get(COOKIE, ""), SESSION_SECRET,
+                                                  not_before=SESSIONS_VALID_FROM["t"])
 
 
 def require_admin(request: Request) -> None:
@@ -177,13 +178,13 @@ class LoginIn(BaseModel):
 
 
 class LimitIn(BaseModel):
-    max_teams: int
+    max_teams: int = Field(ge=1, le=1000)
 
 
 @app.get("/admin")
 def admin_page(request: Request):
     page = "admin.html" if is_admin(request) else "login.html"
-    return FileResponse(f"static/{page}")
+    return FileResponse(f"pages/{page}")
 
 
 @app.post("/api/admin/login")
@@ -205,7 +206,9 @@ def admin_login(data: LoginIn, request: Request):
 
 
 @app.post("/api/admin/logout")
-def admin_logout():
+def admin_logout(request: Request):
+    if is_admin(request):
+        SESSIONS_VALID_FROM["t"] = time.time()
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(COOKIE, path="/")
     return resp
@@ -224,7 +227,7 @@ def admin_limit(data: LimitIn):
 
 
 @app.delete("/api/admin/teams/{team_id}", dependencies=[Depends(require_admin)])
-def admin_delete(team_id: int, bg: BackgroundTasks):
+def admin_delete(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62)):
     if db.delete(team_id) is None:
         raise HTTPException(404, "Команда не найдена")
     bg.add_task(mirror_all)

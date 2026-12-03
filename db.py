@@ -38,6 +38,10 @@ def _call(sql: str, params: tuple = ()) -> list[dict]:
                 raise DbError(_CODES[code], exc.diag.message_primary or "Ошибка") from exc
             if code == "23505":
                 raise DbError(409, "Такая команда уже зарегистрирована") from exc
+            if code == "23514":
+                raise DbError(422, "Проверьте длину названия, имени капитана и контакта") from exc
+            if isinstance(exc, psycopg.OperationalError):
+                raise DbError(503, "База данных недоступна, попробуйте через минуту") from exc
             raise
 
 

@@ -57,8 +57,8 @@ def test_session_valid_until_ttl():
 
 def test_session_rejects_tampering_and_other_secret():
     tok = make_session("s3cret", ttl=100, now=1000)
-    exp, sig = tok.split(".")
-    assert not check_session(f"{int(exp) + 9999}.{sig}", "s3cret", now=1000)
+    iat, exp, sig = tok.split(".")
+    assert not check_session(f"{iat}.{int(exp) + 9999}.{sig}", "s3cret", now=1000)
     assert not check_session(tok, "other", now=1000)
     assert not check_session("garbage", "s3cret", now=1000)
     assert not check_session("", "s3cret", now=1000)
@@ -100,3 +100,19 @@ def test_non_ascii_tokens_do_not_crash():
     assert not check_session("1.ж", "s3cret", now=0)
     with pytest.raises(ValueError):
         verify_init_data("auth_date=1&user=%7B%7D&hash=ж", TOKEN, now=1)
+
+
+from security import session_key
+
+
+def test_session_key_changes_with_password():
+    assert session_key("s", "password-one-123") != session_key("s", "password-two-123")
+    assert session_key("s", "pw-123456789012") == session_key("s", "pw-123456789012")
+
+
+def test_logout_revokes_sessions_issued_before():
+    tok = make_session("s3cret", ttl=1000, now=100)
+    assert check_session(tok, "s3cret", now=200, not_before=0)
+    assert not check_session(tok, "s3cret", now=200, not_before=150)
+    newer = make_session("s3cret", ttl=1000, now=160)
+    assert check_session(newer, "s3cret", now=200, not_before=150)

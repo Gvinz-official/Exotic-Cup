@@ -2,6 +2,7 @@
 import json
 import logging
 import threading
+import time
 
 from roster import format_player
 
@@ -18,6 +19,15 @@ def _rgb(hex_color: str) -> dict:
     return {k: int(h[i:i + 2], 16) / 255 for k, i in (("red", 0), ("green", 2), ("blue", 4))}
 
 
+def _open_sheet(creds_file: str | None, creds_json: str | None, sheet_id: str):
+    import gspread
+    if creds_json:
+        client = gspread.service_account_from_dict(json.loads(creds_json))
+    else:
+        client = gspread.service_account(filename=creds_file)
+    return client.open_by_key(sheet_id).sheet1
+
+
 def team_to_row(team: dict) -> list:
     players = team.get("players") or {}
     main = [format_player(p) for p in players.get("main", [])]
@@ -30,32 +40,38 @@ def team_to_row(team: dict) -> list:
 
 
 class Sheets:
-    def __init__(self, creds_file: str | None, creds_json: str | None, sheet_id: str | None):
+    def __init__(self, creds_file: str | None, creds_json: str | None, sheet_id: str | None,
+                 connect=None, retry_after: float = 60):
         self._ws = None
         self._lock = threading.Lock()
-        if not sheet_id or not (creds_file or creds_json):
+        self._retry_after = retry_after
+        self._next_try = 0.0
+        self._connect = connect
+        if connect is None and sheet_id and (creds_file or creds_json):
+            self._connect = lambda: _open_sheet(creds_file, creds_json, sheet_id)
+        if self._connect is None:
             log.warning("Google Таблица не настроена: копия заявок отключена")
-            return
-        try:
-            import gspread
-            if creds_json:
-                client = gspread.service_account_from_dict(json.loads(creds_json))
-            else:
-                client = gspread.service_account(filename=creds_file)
-            self._ws = client.open_by_key(sheet_id).sheet1
-        except Exception:
-            log.exception("Не удалось подключиться к Google Таблице")
 
     @property
     def enabled(self) -> bool:
-        return self._ws is not None
+        return self._ws is not None or self._connect is not None
+
+    def _sheet(self):
+        """Подключается при первом обращении; после сбоя пробует снова через retry_after с."""
+        if self._ws is None and self._connect is not None and time.monotonic() >= self._next_try:
+            try:
+                self._ws = self._connect()
+            except Exception:
+                self._next_try = time.monotonic() + self._retry_after
+                log.exception("Не удалось подключиться к Google Таблице, повторю позже")
+        return self._ws
 
     def append(self, team: dict) -> None:
-        if not self._ws:
-            return
         with self._lock:
+            ws = self._sheet()
+            if ws is None:
+                return
             try:
-                ws = self._ws
                 first = ws.acell("A1").value
                 fresh = first != HEADERS[0]
                 if fresh and not first:
@@ -71,11 +87,11 @@ class Sheets:
                 self._style_safely()
 
     def resync(self, teams: list[dict]) -> bool:
-        if not self._ws:
-            return False
         with self._lock:
+            ws = self._sheet()
+            if ws is None:
+                return False
             try:
-                ws = self._ws
                 ws.clear()
                 ws.update(values=[HEADERS] + [team_to_row(t) for t in teams], range_name="A1",
                           value_input_option="RAW")

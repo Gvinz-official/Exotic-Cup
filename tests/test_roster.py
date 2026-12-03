@@ -42,3 +42,16 @@ def test_subs_optional():
 
 def test_format_player():
     assert format_player(p("Ace", "123456789", "1234")) == "Ace · 123456789 (1234)"
+
+
+from roster import clean_text
+
+
+def test_clean_text_strips_unicode_whitespace_and_checks_trimmed_length():
+    assert clean_text("A1\t", 2, 40, "Название") == "A1"
+    assert clean_text(" A1 ", 2, 40, "Название") == "A1"
+    assert clean_text("Dawn   Breakers", 2, 40, "Название") == "Dawn Breakers"
+    with pytest.raises(ValueError, match="Контакт"):
+        clean_text("  ab ", 3, 60, "Контакт")
+    with pytest.raises(ValueError):
+        clean_text("x" * 41, 2, 40, "Название")

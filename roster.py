@@ -10,7 +10,7 @@ _SERVER = re.compile(r"^\d{1,6}$")
 def _player(raw, label: str) -> dict:
     if not isinstance(raw, dict):
         raise ValueError(f"{label}: заполните ник, ID и сервер")
-    nick = str(raw.get("nick") or "").strip()
+    nick = " ".join(str(raw.get("nick") or "").split())
     game_id = str(raw.get("game_id") or "").strip()
     server = str(raw.get("server") or "").strip()
     if not 2 <= len(nick) <= 24:
@@ -34,6 +34,14 @@ def validate_roster(data) -> dict:
         "main": [{"lane": code, **_player(raw, name)} for (code, name), raw in zip(LANES, main)],
         "subs": [_player(raw, f"Запасной {i + 1}") for i, raw in enumerate(subs)],
     }
+
+
+def clean_text(value, lo: int, hi: int, label: str) -> str:
+    """Убирает любые пробельные символы по краям и схлопывает их внутри."""
+    text = " ".join(str(value or "").split())
+    if not lo <= len(text) <= hi:
+        raise ValueError(f"{label}: от {lo} до {hi} символов")
+    return text
 
 
 def format_player(p: dict) -> str:

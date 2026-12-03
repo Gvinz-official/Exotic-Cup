@@ -109,6 +109,9 @@ REVOKE ALL ON FUNCTION register_team(text, text, text, jsonb, bigint, text),
                        delete_team(bigint), set_max_teams(int),
                        tournament_status(), list_teams() FROM PUBLIC;
 
+DO $$ BEGIN
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO exotic_app', current_database());
+END $$;
 GRANT USAGE ON SCHEMA public TO exotic_app;
 GRANT SELECT ON teams TO exotic_app;
 GRANT EXECUTE ON FUNCTION register_team(text, text, text, jsonb, bigint, text),

@@ -109,3 +109,25 @@ def test_styling_failure_does_not_lose_the_team():
     ws = FakeWs([], fail_style=True)
     _sheets(ws).append(_team())
     assert ws.rows[-1][2] == "Alpha"
+
+
+def test_sheets_connects_lazily_and_retries_after_failure():
+    calls = []
+    ws = FakeWs([])
+
+    def connect():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("google down")
+        return ws
+
+    s = Sheets(None, None, "sheet", connect=connect, retry_after=0)
+    assert s.enabled and calls == []
+    s.append(_team())
+    assert ws.rows == []
+    s.append(_team())
+    assert ws.rows[-1][2] == "Alpha" and len(calls) == 2
+
+
+def test_sheets_disabled_without_config():
+    assert not Sheets(None, None, None).enabled

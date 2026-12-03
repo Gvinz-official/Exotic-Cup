@@ -33,20 +33,27 @@ def _sign(secret: str, payload: str) -> str:
     return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
 
 
+def session_key(secret: str, password: str) -> str:
+    """Ключ подписи сессий зависит от пароля: смена пароля выкидывает все старые входы."""
+    return hmac.new(secret.encode(), f"pw:{password}".encode(), hashlib.sha256).hexdigest()
+
+
 def make_session(secret: str, ttl: int = 43200, now: float | None = None) -> str:
-    exp = int((time.time() if now is None else now) + ttl)
-    return f"{exp}.{_sign(secret, f'admin:{exp}')}"
+    iat = int(time.time() if now is None else now)
+    exp = iat + ttl
+    return f"{iat}.{exp}.{_sign(secret, f'admin:{iat}:{exp}')}"
 
 
-def check_session(token: str, secret: str, now: float | None = None) -> bool:
+def check_session(token: str, secret: str, now: float | None = None, not_before: float = 0) -> bool:
     try:
-        exp_s, sig = (token or "").split(".", 1)
-        exp = int(exp_s)
+        iat_s, exp_s, sig = (token or "").split(".", 2)
+        iat, exp = int(iat_s), int(exp_s)
     except ValueError:
         return False
-    if not hmac.compare_digest(sig.encode(), _sign(secret, f"admin:{exp}").encode()):
+    if not hmac.compare_digest(sig.encode(), _sign(secret, f"admin:{iat}:{exp}").encode()):
         return False
-    return (time.time() if now is None else now) <= exp
+    now = time.time() if now is None else now
+    return iat >= not_before and now <= exp
 
 
 def client_ip(headers, fallback: str) -> str:
