@@ -1,0 +1,10 @@
+.git
+.env
+service_account.json
+teams.json
+__pycache__
+.pytest_cache
+.superpowers
+tests
+docs
+shots
