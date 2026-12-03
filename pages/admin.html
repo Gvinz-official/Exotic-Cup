@@ -3,33 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Exotic Cup — панель организатора</title>
+<meta name="robots" content="noindex, nofollow">
+<title>Exotic Cup</title>
 <link rel="icon" href="/static/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/theme.css">
 <style>
   .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
-  header { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
   header img { width: 64px; }
-  header h1 { font-size: 22px; }
+  header h1 { font-size: 20px; }
   header p { color: var(--muted); font-size: 13px; }
   header .btn { margin-left: auto; min-height: 40px; font-size: 12px; }
 
-  .top { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; overflow-x: auto; }
+  .tab { background: rgba(18,40,92,.6); border: 1px solid rgba(207,232,255,.18); color: var(--muted);
+         font: 700 14px var(--body); padding: 10px 16px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+  .tab[aria-selected="true"] { color: var(--abyss); background: linear-gradient(180deg, var(--gold-hi), var(--gold)); border-color: transparent; }
+
+  .grid2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-bottom: 16px; }
   .count b { font: 900 44px/1 var(--display); }
   .count span { color: var(--muted); display: block; margin-top: 6px; }
-  .limit form { display: flex; gap: 10px; align-items: end; }
-  .limit input { width: 110px; font: 800 18px var(--display); text-align: center; }
-  .limit .btn { min-height: 46px; }
-  .limit p { color: var(--muted); font-size: 13px; margin-top: 10px; }
+  .inline { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+  .inline > div { flex: 1 1 160px; }
+  .inline .btn { min-height: 46px; font-size: 12px; }
+  #limit { font: 800 18px var(--display); text-align: center; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 10px; }
+  section.frame h2 { font-size: 16px; margin-bottom: 12px; }
+  section.frame + section.frame { margin-top: 16px; }
+  form.stack { display: grid; gap: 12px; max-width: 420px; }
 
   .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
   .tools input { flex: 1 1 240px; }
   .tools .btn { min-height: 44px; font-size: 12px; text-decoration: none; }
 
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th { text-align: left; color: var(--gold-hi); font: 700 12px var(--body); padding: 10px 10px;
+  th { text-align: left; color: var(--gold-hi); font: 700 12px var(--body); padding: 10px;
        border-bottom: 1px solid rgba(232,181,74,.4); white-space: nowrap; }
   td { padding: 12px 10px; border-bottom: 1px solid rgba(154,168,204,.12); vertical-align: top; }
   td.n { font: 800 16px var(--display); color: var(--gold); width: 44px; }
@@ -37,10 +46,18 @@
   td small { color: var(--muted); display: block; margin-top: 2px; }
   .roster { display: grid; gap: 2px; font-size: 13px; }
   .roster span { color: var(--muted); display: inline-block; min-width: 58px; }
-  .del { background: none; border: 1px solid rgba(224,67,91,.5); color: #FF9AAA; border-radius: 4px;
-         padding: 8px 12px; font: 700 13px var(--body); cursor: pointer; }
-  .del:hover { background: rgba(224,67,91,.12); }
-  .empty { text-align: center; color: var(--muted); padding: 36px 10px; }
+  .act { display: flex; gap: 6px; flex-wrap: wrap; }
+  .mini-btn { background: none; border: 1px solid rgba(207,232,255,.3); color: var(--ice); border-radius: 4px;
+              padding: 7px 10px; font: 700 12px var(--body); cursor: pointer; }
+  .mini-btn.danger { border-color: rgba(224,67,91,.5); color: #FF9AAA; }
+  .mini-btn:hover { background: rgba(207,232,255,.08); }
+  .badge { display: inline-block; font: 700 11px var(--body); padding: 2px 8px; border-radius: 10px; margin-left: 6px;
+           background: rgba(232,181,74,.18); color: var(--gold-hi); }
+  .badge.off { background: rgba(224,67,91,.16); color: #FF9AAA; }
+  .badge.ok { background: rgba(61,220,151,.14); color: #9BF2C9; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
+  .edit-row td { background: rgba(4,10,26,.45); }
+  #code2fa { font: 700 16px ui-monospace, Menlo, monospace; letter-spacing: .05em; }
 
   dialog { margin: auto; border: 0; background: transparent; color: var(--text); width: min(420px, calc(100% - 32px)); }
   dialog::backdrop { background: rgba(4,8,20,.8); }
@@ -50,13 +67,13 @@
   dialog .row { display: flex; gap: 10px; justify-content: flex-end; }
 
   @media (max-width: 760px) {
-    .top { grid-template-columns: 1fr; }
-    thead { display: none; }
-    tr { display: grid; grid-template-columns: 44px 1fr; gap: 4px 10px; padding: 14px 0;
-         border-bottom: 1px solid rgba(154,168,204,.12); }
-    td { border: 0; padding: 0; }
-    td.n { grid-row: span 3; }
-    td.act { grid-column: 2; }
+    .grid2 { grid-template-columns: 1fr; }
+    #teamsTable thead, #adminsTable thead { display: none; }
+    #teamsTable tr { display: grid; grid-template-columns: 44px 1fr; gap: 4px 10px; padding: 14px 0;
+                     border-bottom: 1px solid rgba(154,168,204,.12); }
+    #teamsTable td { border: 0; padding: 0; }
+    #teamsTable td.n { grid-row: span 3; }
+    #teamsTable td.act { grid-column: 2; }
   }
 </style>
 </head>
@@ -64,75 +81,210 @@
 <main class="wrap">
   <header>
     <img class="logo" src="/static/logo.webp" alt="">
-    <div><h1 class="gold-text">Exotic Cup</h1><p>Панель организатора</p></div>
+    <div><h1 class="gold-text">Exotic Cup</h1><p id="who">Панель организатора</p></div>
     <button class="btn ghost" id="logout" type="button">Выйти</button>
   </header>
 
-  <div class="top">
-    <section class="frame count">
-      <b class="gold-text" id="count">—</b>
-      <span id="countHint">команд зарегистрировано</span>
-    </section>
-    <section class="frame limit">
-      <form id="limitForm">
-        <div>
-          <label for="limit">Лимит команд</label>
-          <input id="limit" type="number" min="1" max="1000" required>
-        </div>
-        <button class="btn" type="submit">Сохранить лимит</button>
-      </form>
-      <p id="limitHint">Если лимит меньше числа команд, никто не удаляется — просто закрывается приём новых заявок.</p>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="teams" aria-selected="true">Команды</button>
+    <button class="tab" role="tab" data-tab="profile" aria-selected="false">Профиль</button>
+    <button class="tab hidden" role="tab" data-tab="admins" aria-selected="false">Админы</button>
+    <button class="tab hidden" role="tab" data-tab="audit" aria-selected="false">Журнал</button>
+  </nav>
+
+  <!-- Команды -->
+  <div id="tab-teams">
+    <div class="grid2">
+      <section class="frame count">
+        <b class="gold-text" id="count">—</b>
+        <span id="countHint">команд зарегистрировано</span>
+      </section>
+      <section class="frame">
+        <form id="limitForm" class="inline">
+          <div><label for="limit">Лимит команд</label><input id="limit" type="number" min="1" max="1000" required></div>
+          <button class="btn" type="submit">Сохранить лимит</button>
+        </form>
+        <p class="note">Если лимит меньше числа команд, никто не удаляется — закрывается приём новых заявок.</p>
+      </section>
+    </div>
+    <section class="frame">
+      <div class="tools">
+        <input id="q" type="search" placeholder="Поиск по команде, капитану, нику или ID" aria-label="Поиск">
+        <a class="btn ghost" id="csv">Скачать CSV</a>
+        <button class="btn ghost" id="resync" type="button">Пересобрать Google Таблицу</button>
+      </div>
+      <table id="teamsTable">
+        <thead><tr><th>№</th><th>Команда</th><th>Состав</th><th>Telegram</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
     </section>
   </div>
 
-  <section class="frame">
-    <div class="tools">
-      <input id="q" type="search" placeholder="Поиск по команде, капитану, нику или ID" aria-label="Поиск">
-      <a class="btn ghost" href="/api/admin/export.csv">Скачать CSV</a>
-      <button class="btn ghost" id="resync" type="button">Пересобрать Google Таблицу</button>
-    </div>
-    <table>
-      <thead><tr><th>№</th><th>Команда</th><th>Состав</th><th>Telegram</th><th></th></tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-  </section>
+  <!-- Профиль -->
+  <div id="tab-profile" class="hidden">
+    <section class="frame">
+      <h2 class="gold-text">Вход с кодом из Telegram</h2>
+      <div id="tfaOff">
+        <p class="note" style="margin:0 0 14px">Выключен. После включения при каждом входе бот турнира будет присылать код из 18 символов.</p>
+        <form id="tfaStart" class="inline">
+          <div><label for="chatId">Ваш chat id</label><input id="chatId" inputmode="numeric" maxlength="16" placeholder="Например, 123456789" required></div>
+          <div><label for="tfaStartPw">Ваш пароль</label><input id="tfaStartPw" type="password" autocomplete="current-password" maxlength="200" required></div>
+          <button class="btn" type="submit">Прислать проверочный код</button>
+        </form>
+        <p class="note">Chat id можно узнать у бота @userinfobot. Перед этим один раз нажмите /start в боте турнира, иначе он не сможет вам написать.</p>
+        <form id="tfaConfirm" class="inline hidden" style="margin-top:14px">
+          <div><label for="code2fa">Код из Telegram</label><input id="code2fa" autocomplete="one-time-code" maxlength="64" required></div>
+          <button class="btn" type="submit">Включить</button>
+        </form>
+      </div>
+      <div id="tfaOn" class="hidden">
+        <p class="note" style="margin:0 0 14px" id="tfaOnText"></p>
+        <form id="tfaDisable" class="inline">
+          <div><label for="tfaPw">Пароль для выключения</label><input id="tfaPw" type="password" autocomplete="current-password" maxlength="200" required></div>
+          <button class="btn ghost" type="submit">Выключить</button>
+        </form>
+      </div>
+    </section>
+    <section class="frame">
+      <h2 class="gold-text">Сменить пароль</h2>
+      <form id="pwForm" class="stack">
+        <div><label for="pwCur">Текущий пароль</label><input id="pwCur" type="password" autocomplete="current-password" maxlength="200" required></div>
+        <div><label for="pwNew">Новый пароль, от 12 символов</label><input id="pwNew" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></div>
+        <div><label for="pwNew2">Новый пароль ещё раз</label><input id="pwNew2" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></div>
+        <button class="btn" type="submit">Сменить пароль</button>
+      </form>
+      <p class="note">После смены пароля все ваши остальные входы завершатся.</p>
+    </section>
+  </div>
+
+  <!-- Админы (главный) -->
+  <div id="tab-admins" class="hidden">
+    <section class="frame">
+      <h2 class="gold-text">Добавить администратора</h2>
+      <form id="addAdmin" class="inline">
+        <div><label for="newLogin">Логин</label><input id="newLogin" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="латиница, цифры, . _ -" required></div>
+        <div><label for="newPw">Временный пароль, от 12 символов</label><input id="newPw" type="text" autocomplete="off" minlength="12" maxlength="128" required></div>
+        <button class="btn" type="submit">Добавить</button>
+      </form>
+      <p class="note">Передайте логин и пароль администратору лично. Он сможет сменить пароль и включить вход с кодом в своём профиле.</p>
+    </section>
+    <section class="frame">
+      <h2 class="gold-text">Администраторы</h2>
+      <table id="adminsTable">
+        <thead><tr><th>Логин</th><th>Статус</th><th>Вход с кодом</th><th>Добавлен</th><th></th></tr></thead>
+        <tbody id="adminRows"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- Журнал (главный) -->
+  <div id="tab-audit" class="hidden">
+    <section class="frame">
+      <h2 class="gold-text">Журнал действий</h2>
+      <table>
+        <thead><tr><th>Когда</th><th>Кто</th><th>Действие</th><th>Подробности</th></tr></thead>
+        <tbody id="auditRows"></tbody>
+      </table>
+    </section>
+  </div>
 </main>
 
 <dialog id="confirm">
   <div class="frame">
-    <h2 class="gold-text">Удалить команду?</h2>
+    <h2 class="gold-text" id="confirmTitle"></h2>
     <p id="confirmText"></p>
     <div class="row">
-      <button class="btn ghost" type="button" id="cancelDel">Отмена</button>
-      <button class="btn danger" type="button" id="okDel">Удалить</button>
+      <button class="btn ghost" type="button" id="cancelBtn">Отмена</button>
+      <button class="btn danger" type="button" id="okBtn">Удалить</button>
     </div>
   </div>
 </dialog>
 
 <div class="toast" id="toast" role="status"></div>
 <script src="/static/snow.js" defer></script>
-
 <script>
 (() => {
+  const BASE = location.pathname.replace(/\/+$/, "");
   const LANES = ["Опыт", "Лес", "Мид", "Золото", "Роум"];
   const $ = (id) => document.getElementById(id);
-  let teams = [], toDelete = null, toastTimer;
+  let me = null, teams = [], toastTimer, onConfirm = null;
 
   function toast(msg, ok = false) {
     const t = $("toast"); t.textContent = msg; t.className = "toast show" + (ok ? " ok" : "");
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = "toast"), 3500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = "toast"), 4000);
   }
   async function api(path, opts = {}) {
-    const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-Requested-With": "exotic", ...(opts.headers || {}) } });
+    const r = await fetch(BASE + "/api" + path, { credentials: "same-origin", ...opts,
+      headers: { "Content-Type": "application/json", "X-Requested-With": "exotic" } });
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) { location.reload(); throw new Error("Войдите заново"); }
-    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Ошибка сервера");
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Проверьте введённые данные");
     return j;
   }
+  const send = (path, method, body) => api(path, { method, body: body ? JSON.stringify(body) : undefined });
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const btn = (text, cls, fn) => { const b = el("button", "mini-btn" + (cls ? " " + cls : ""), text); b.type = "button"; b.addEventListener("click", fn); return b; };
   const fmt = (p) => `${p.nick} · ${p.game_id} (${p.server})`;
+  const submitter = (e) => e.submitter || e.target.querySelector('[type="submit"]');
+  function ask(title, text, okLabel, fn) {
+    $("confirmTitle").textContent = title; $("confirmText").textContent = text; $("okBtn").textContent = okLabel;
+    onConfirm = fn; $("confirm").showModal();
+  }
+  $("cancelBtn").addEventListener("click", () => $("confirm").close());
+  $("okBtn").addEventListener("click", () => { $("confirm").close(); onConfirm && onConfirm(); });
+  function bindForm(id, fn) {
+    $(id).addEventListener("submit", async (e) => {
+      e.preventDefault(); const b = submitter(e); if (b) b.disabled = true;
+      try { await fn(); } catch (err) { toast(err.message); } finally { if (b) b.disabled = false; }
+    });
+  }
 
-  function render() {
+  // ---------- вкладки ----------
+  const TABS = ["teams", "profile", "admins", "audit"];
+  function openTab(name) {
+    TABS.forEach((t) => {
+      $("tab-" + t).classList.toggle("hidden", t !== name);
+      document.querySelector(`[data-tab="${t}"]`).setAttribute("aria-selected", String(t === name));
+    });
+    if (name === "teams") loadTeams();
+    if (name === "admins") loadAdmins();
+    if (name === "audit") loadAudit();
+  }
+  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
+
+  // ---------- профиль ----------
+  function renderProfile() {
+    $("who").textContent = me.is_owner ? `${me.login} · главный администратор` : me.login;
+    document.querySelectorAll('[data-tab="admins"],[data-tab="audit"]').forEach((b) => b.classList.toggle("hidden", !me.is_owner));
+    $("tfaOff").classList.toggle("hidden", me.twofa);
+    $("tfaOn").classList.toggle("hidden", !me.twofa);
+    $("tfaOnText").textContent = `Включён. Коды приходят в чат ${me.tg_chat_id}.`;
+  }
+  async function loadMe() { me = await api("/me"); renderProfile(); }
+
+  bindForm("tfaStart", async () => {
+    const chat = Number($("chatId").value.trim());
+    await send("/me/2fa/start", "POST", { chat_id: chat, password: $("tfaStartPw").value });
+    $("tfaStartPw").value = "";
+    $("tfaConfirm").classList.remove("hidden"); $("code2fa").value = ""; $("code2fa").focus();
+    toast("Код отправлен в Telegram", true);
+  });
+  bindForm("tfaConfirm", async () => {
+    await send("/me/2fa/confirm", "POST", { code: $("code2fa").value.trim() });
+    $("tfaConfirm").classList.add("hidden"); toast("Вход с кодом включён", true); await loadMe();
+  });
+  bindForm("tfaDisable", async () => {
+    await send("/me/2fa/disable", "POST", { password: $("tfaPw").value });
+    $("tfaPw").value = ""; toast("Вход с кодом выключен", true); await loadMe();
+  });
+  bindForm("pwForm", async () => {
+    if ($("pwNew").value !== $("pwNew2").value) throw new Error("Новые пароли не совпадают");
+    await send("/me/password", "POST", { current: $("pwCur").value, new: $("pwNew").value });
+    ["pwCur", "pwNew", "pwNew2"].forEach((i) => ($(i).value = "")); toast("Пароль изменён", true);
+  });
+
+  // ---------- команды ----------
+  function renderTeams() {
     const q = $("q").value.trim().toLowerCase();
     const list = teams.filter((t) => !q || JSON.stringify([t.team_name, t.captain, t.contact, t.tg_username, String(t.tg_id), t.players]).toLowerCase().includes(q));
     const body = $("rows"); body.replaceChildren();
@@ -150,54 +302,110 @@
       (t.players?.main || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, LANES[i] || ""), document.createTextNode(fmt(p))); box.appendChild(d); });
       (t.players?.subs || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, `Запас ${i + 1}`), document.createTextNode(fmt(p))); box.appendChild(d); });
       roster.appendChild(box); tr.appendChild(roster);
-      const tgc = el("td"); tgc.append(el("div", null, t.tg_username ? "@" + t.tg_username : "—"), el("small", null, String(t.tg_id)));
-      tr.appendChild(tgc);
-      const act = el("td", "act"), b = el("button", "del", "Удалить");
-      b.type = "button"; b.addEventListener("click", () => askDelete(t)); act.appendChild(b); tr.appendChild(act);
-      body.appendChild(tr);
+      const tg = el("td"); tg.append(el("div", null, t.tg_username ? "@" + t.tg_username : "—"), el("small", null, String(t.tg_id)));
+      tr.appendChild(tg);
+      const act = el("td", "act");
+      act.appendChild(btn("Удалить", "danger", () => ask("Удалить команду?",
+        `«${t.team_name}» (место ${t.place}) исчезнет из базы и из Google Таблицы. Отменить это нельзя.`, "Удалить", async () => {
+          try { await send(`/teams/${t.id}`, "DELETE"); toast(`Команда «${t.team_name}» удалена`, true); loadTeams(); }
+          catch (e) { toast(e.message); }
+        })));
+      tr.appendChild(act); body.appendChild(tr);
     }
   }
-
-  async function load() {
+  async function loadTeams() {
     try {
-      const j = await api("/api/admin/teams");
+      const j = await api("/teams");
       teams = j.teams;
       $("count").textContent = `${j.taken} / ${j.max_teams}`;
       $("countHint").textContent = j.taken >= j.max_teams ? "Мест нет — регистрация закрыта" : `Свободно мест: ${j.max_teams - j.taken}`;
       if (document.activeElement !== $("limit")) $("limit").value = j.max_teams;
       $("resync").classList.toggle("hidden", !j.sheets);
-      render();
+      renderTeams();
+    } catch (e) { toast(e.message); }
+  }
+  bindForm("limitForm", async () => {
+    const j = await send("/limit", "POST", { max_teams: parseInt($("limit").value, 10) });
+    toast(`Лимит сохранён: ${j.max_teams}`, true); loadTeams();
+  });
+  $("resync").addEventListener("click", async () => {
+    try { await send("/resync", "POST"); toast("Google Таблица пересобрана", true); } catch (e) { toast(e.message); }
+  });
+  $("csv").href = BASE + "/api/export.csv";
+  $("q").addEventListener("input", renderTeams);
+
+  // ---------- админы ----------
+  async function loadAdmins() {
+    try {
+      const { admins } = await api("/admins");
+      const body = $("adminRows"); body.replaceChildren();
+      for (const a of admins) {
+        const tr = el("tr");
+        const name = el("td"); name.append(el("b", null, a.login)); if (a.is_owner) name.append(el("span", "badge", "главный"));
+        tr.append(name);
+        const st = el("td"); st.append(el("span", "badge " + (a.active ? "ok" : "off"), a.active ? "активен" : "отключён")); tr.append(st);
+        tr.append(el("td", null, a.twofa ? "включён" : "выключен"), el("td", null, a.created));
+        const act = el("td", "act");
+        if (!a.is_owner) {
+          act.append(
+            btn("Изменить", "", () => toggleEdit(tr, a)),
+            btn(a.active ? "Отключить" : "Включить", "", async () => {
+              try { await send(`/admins/${a.id}`, "PATCH", { active: !a.active }); toast(a.active ? "Администратор отключён" : "Администратор включён", true); loadAdmins(); }
+              catch (e) { toast(e.message); }
+            }));
+          if (a.twofa) act.append(btn("Сбросить вход с кодом", "", async () => {
+            try { await send(`/admins/${a.id}`, "PATCH", { reset_2fa: true }); toast("Вход с кодом сброшен", true); loadAdmins(); }
+            catch (e) { toast(e.message); }
+          }));
+          act.append(btn("Удалить", "danger", () => ask("Удалить администратора?",
+            `«${a.login}» больше не сможет войти. Отменить это нельзя.`, "Удалить", async () => {
+              try { await send(`/admins/${a.id}`, "DELETE"); toast("Администратор удалён", true); loadAdmins(); }
+              catch (e) { toast(e.message); }
+            })));
+        }
+        tr.append(act); body.append(tr);
+      }
+    } catch (e) { toast(e.message); }
+  }
+  function toggleEdit(tr, a) {
+    const next = tr.nextElementSibling;
+    if (next && next.classList.contains("edit-row")) { next.remove(); return; }
+    const row = el("tr", "edit-row"), td = el("td"); td.colSpan = 5;
+    const form = el("form", "inline");
+    const f1 = el("div"), l1 = el("label", null, "Новый логин"), i1 = el("input"); i1.value = a.login; i1.maxLength = 32; f1.append(l1, i1);
+    const f2 = el("div"), l2 = el("label", null, "Новый пароль (пусто — не менять)"), i2 = el("input"); i2.type = "text"; i2.autocomplete = "off"; i2.maxLength = 128; f2.append(l2, i2);
+    const save = el("button", "btn", "Сохранить"); save.type = "submit";
+    form.append(f1, f2, save);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = {};
+      if (i1.value.trim() && i1.value.trim().toLowerCase() !== a.login) body.login = i1.value.trim();
+      if (i2.value) body.password = i2.value;
+      if (!Object.keys(body).length) { row.remove(); return; }
+      try { await send(`/admins/${a.id}`, "PATCH", body); toast("Изменения сохранены", true); loadAdmins(); }
+      catch (err) { toast(err.message); }
+    });
+    td.append(form); row.append(td); tr.after(row); i1.focus();
+  }
+  bindForm("addAdmin", async () => {
+    await send("/admins", "POST", { login: $("newLogin").value.trim(), password: $("newPw").value });
+    $("newLogin").value = ""; $("newPw").value = ""; toast("Администратор добавлен", true); loadAdmins();
+  });
+
+  // ---------- журнал ----------
+  async function loadAudit() {
+    try {
+      const { entries } = await api("/audit");
+      const body = $("auditRows"); body.replaceChildren();
+      if (!entries.length) { const tr = el("tr"), td = el("td", "empty", "Записей пока нет"); td.colSpan = 4; tr.append(td); body.append(tr); }
+      for (const r of entries) { const tr = el("tr"); tr.append(el("td", null, r.at), el("td", null, r.actor), el("td", null, r.action), el("td", null, r.details)); body.append(tr); }
     } catch (e) { toast(e.message); }
   }
 
-  function askDelete(t) {
-    toDelete = t;
-    $("confirmText").textContent = `«${t.team_name}» (место ${t.place}) исчезнет из базы и из Google Таблицы. Отменить это нельзя.`;
-    $("confirm").showModal();
-  }
-  $("cancelDel").addEventListener("click", () => $("confirm").close());
-  $("okDel").addEventListener("click", async () => {
-    const t = toDelete; $("confirm").close();
-    try { await api(`/api/admin/teams/${t.id}`, { method: "DELETE" }); toast(`Команда «${t.team_name}» удалена`, true); load(); }
-    catch (e) { toast(e.message); }
-  });
+  $("logout").addEventListener("click", async () => { try { await send("/logout", "POST"); } finally { location.reload(); } });
 
-  $("limitForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const n = parseInt($("limit").value, 10);
-    try { const j = await api("/api/admin/limit", { method: "POST", body: JSON.stringify({ max_teams: n }) }); toast(`Лимит сохранён: ${j.max_teams}`, true); load(); }
-    catch (err) { toast(err.message); }
-  });
-  $("resync").addEventListener("click", async () => {
-    try { await api("/api/admin/resync", { method: "POST" }); toast("Google Таблица пересобрана", true); }
-    catch (e) { toast(e.message); }
-  });
-  $("logout").addEventListener("click", async () => { await fetch("/api/admin/logout", { method: "POST" }); location.reload(); });
-  $("q").addEventListener("input", render);
-
-  load();
-  // Редкое обновление и только в активной вкладке: иначе Neon не засыпает
-  setInterval(() => { if (document.hasFocus() && !$("confirm").open) load(); }, 180000);
+  loadMe().then(loadTeams).catch((e) => toast(e.message));
+  setInterval(() => { if (document.hasFocus() && !$("confirm").open && !$("tab-teams").classList.contains("hidden")) loadTeams(); }, 180000);
 })();
 </script>
 </body>

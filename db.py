@@ -11,7 +11,8 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 log = logging.getLogger("exotic.db")
 
-_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422}
+_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422,
+          "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404}
 
 
 class DbError(Exception):
@@ -29,8 +30,12 @@ def _connect():
         return psycopg.connect(DATABASE_URL, autocommit=True, connect_timeout=15, prepare_threshold=None,
                                row_factory=dict_row, **kwargs)
     except psycopg.OperationalError as exc:
-        log.error("Neon: не удалось подключиться: %s", str(exc).strip())
+        # Текст ошибки подключения не содержит пароля (libpq его не выводит), но обрезаем на всякий случай
+        log.error("Neon: не удалось подключиться: %s", str(exc).strip().splitlines()[0][:300])
         raise DbError(503, "База данных недоступна, попробуйте через минуту") from exc
+    except psycopg.Error as exc:
+        log.error("Neon: неверная строка DATABASE_URL (%s)", type(exc).__name__)
+        raise DbError(503, "База данных не настроена") from exc
 
 
 def _call(sql: str, params: tuple = ()) -> list[dict]:
@@ -45,7 +50,8 @@ def _call(sql: str, params: tuple = ()) -> list[dict]:
                 raise DbError(409, "Такая команда уже зарегистрирована") from exc
             if code == "23514":
                 raise DbError(422, "Проверьте длину названия, имени капитана и контакта") from exc
-            log.error("Neon: ошибка запроса %s: %s", code, str(exc).strip())
+            # Только код и главное сообщение: в DETAIL Postgres может быть содержимое строки (хэши, данные)
+            log.error("Neon: ошибка запроса %s: %s", code, getattr(exc.diag, "message_primary", ""))
             if isinstance(exc, psycopg.OperationalError):
                 raise DbError(503, "База данных недоступна, попробуйте через минуту") from exc
             raise
@@ -76,3 +82,71 @@ def delete(team_id: int) -> int | None:
 
 def set_max(n: int) -> int:
     return _call("SELECT set_max_teams(%s) AS n", (n,))[0]["n"]
+
+
+# ---------- Администраторы ----------
+
+def _one(rows: list[dict]) -> dict | None:
+    return rows[0] if rows else None
+
+
+def admin_bootstrap(login: str, pw_hash: str, reset_2fa: bool, reset_password: bool) -> None:
+    _call("SELECT admin_bootstrap(%s, %s, %s, %s)", (login, pw_hash, reset_2fa, reset_password))
+
+
+def admin_by_login(login: str) -> dict | None:
+    return _one(_call("SELECT * FROM admin_by_login(%s)", (login,)))
+
+
+def admin_by_id(admin_id: int) -> dict | None:
+    return _one(_call("SELECT * FROM admin_by_id(%s)", (admin_id,)))
+
+
+def admin_list() -> list[dict]:
+    return _call("SELECT * FROM admin_list()")
+
+
+def admin_create(actor: int, login: str, pw_hash: str) -> int:
+    return _call("SELECT admin_create(%s, %s, %s) AS id", (actor, login, pw_hash))[0]["id"]
+
+
+def admin_update(actor: int, admin_id: int, login: str | None, pw_hash: str | None,
+                 active: bool | None, reset_2fa: bool | None) -> None:
+    _call("SELECT admin_update(%s, %s, %s, %s, %s, %s)",
+          (actor, admin_id, login, pw_hash, active, reset_2fa))
+
+
+def admin_delete(actor: int, admin_id: int) -> None:
+    _call("SELECT admin_delete(%s, %s)", (actor, admin_id))
+
+
+def admin_set_password(admin_id: int, pw_hash: str) -> None:
+    _call("SELECT admin_set_password(%s, %s)", (admin_id, pw_hash))
+
+
+def admin_set_2fa(admin_id: int, enabled: bool, chat_id: int | None) -> None:
+    _call("SELECT admin_set_2fa(%s, %s, %s)", (admin_id, enabled, chat_id))
+
+
+def admin_logout(admin_id: int) -> None:
+    _call("SELECT admin_logout(%s)", (admin_id,))
+
+
+def code_issue(admin_id: int, purpose: str, code_hash: str, chat_id: int | None, ttl: int) -> None:
+    _call("SELECT code_issue(%s, %s, %s, %s, %s)", (admin_id, purpose, code_hash, chat_id, ttl))
+
+
+def code_check(admin_id: int, purpose: str, code_hash: str) -> dict:
+    """{'status': ok|wrong|exhausted|missing, 'chat_id': int|None}"""
+    return _call("SELECT * FROM code_check(%s, %s, %s)", (admin_id, purpose, code_hash))[0]
+
+
+def audit_add(actor: str, action: str, details: str = "") -> None:
+    try:
+        _call("SELECT audit_add(%s, %s, %s)", (actor, action, details))
+    except Exception:
+        log.exception("Не удалось записать в журнал: %s %s", actor, action)
+
+
+def audit_list(limit: int = 200) -> list[dict]:
+    return _call("SELECT * FROM audit_list(%s)", (limit,))

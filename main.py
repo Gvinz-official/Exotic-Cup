@@ -1,61 +1,83 @@
 """Exotic Cup: регистрация команд через Telegram Mini App + админка."""
 import asyncio
-import csv
 import hashlib
 import hmac
-import io
 import logging
 import os
-import time
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Path, Request  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
+import admin  # noqa: E402
 import bot  # noqa: E402
 import db  # noqa: E402
 import keepalive  # noqa: E402
 import notify  # noqa: E402
 from roster import clean_text, validate_roster  # noqa: E402
-from security import (LoginLimiter, check_session, client_ip, make_session,  # noqa: E402
-                      session_key, verify_init_data)
+from admin_service import AdminService  # noqa: E402
+from auth import valid_admin_path  # noqa: E402
+from security import BodyLimit, TTLCache, verify_init_data  # noqa: E402
 from sheets import Sheets  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("exotic")
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 ADMIN_CHAT_IDS = notify.parse_chat_ids(os.getenv("ADMIN_CHAT_ID"))
 WEBAPP_URL = (os.getenv("WEBAPP_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
 WEBHOOK_SECRET = bot.webhook_secret(BOT_TOKEN)
-SESSION_SECRET = session_key(os.getenv("SESSION_SECRET") or hashlib.sha256(
-    f"exotic:{BOT_TOKEN}".encode()).hexdigest(), ADMIN_PASSWORD)
-SESSIONS_VALID_FROM = {"t": 0.0}  # «Выйти» отзывает все сессии, выданные раньше
-COOKIE = "ec_admin"
+SECRET = os.getenv("SESSION_SECRET") or hashlib.sha256(f"exotic:{BOT_TOKEN}".encode()).hexdigest()
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "1") != "0"
-SESSION_TTL = 12 * 3600
+ADMIN_PATH = (os.getenv("ADMIN_PATH") or "").rstrip("/")
+if ADMIN_PATH and not valid_admin_path(ADMIN_PATH):
+    log.error("ADMIN_PATH задан неверно (латиница, цифры, - и _, например /k7f3q9x2): админка выключена")
+    ADMIN_PATH = ""
+if ADMIN_PATH and len(os.getenv("SESSION_SECRET") or "") < 32:
+    log.error("SESSION_SECRET не задан или короче 32 символов: админка выключена")
+    ADMIN_PATH = ""
 
 sheets = Sheets(os.getenv("GOOGLE_CREDS_FILE"), os.getenv("GOOGLE_CREDS_JSON"), os.getenv("SHEET_ID"))
-limiter = LoginLimiter(max_fails=5, window=900)
-global_limiter = LoginLimiter(max_fails=500, window=900)
+admins = AdminService(db, SECRET, lambda chat, code, purpose:
+                      notify.send_code(BOT_TOKEN, chat, code, purpose))
+
+
+async def bootstrap_owner() -> None:
+    """Создаёт главного админа из OWNER_LOGIN/OWNER_PASSWORD; если база спит или недоступна — повторяет."""
+    flag = lambda name: os.getenv(name, "") == "1"  # noqa: E731
+    while True:
+        try:
+            await asyncio.to_thread(admins.ensure_owner, os.getenv("OWNER_LOGIN"),
+                                    os.getenv("OWNER_PASSWORD"), flag("OWNER_RESET_2FA"),
+                                    flag("OWNER_RESET_PASSWORD"))
+            return
+        except Exception:
+            log.exception("Не удалось создать главного админа, повтор через минуту")
+            await asyncio.sleep(60)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    task = asyncio.create_task(keepalive.run(os.getenv("RENDER_EXTERNAL_URL"),
-                                             int(os.getenv("KEEPALIVE_SECONDS", "600"))))
+    tasks = [asyncio.create_task(keepalive.run(os.getenv("RENDER_EXTERNAL_URL"),
+                                               int(os.getenv("KEEPALIVE_SECONDS", "600"))))]
+    if ADMIN_PATH:
+        tasks.append(asyncio.create_task(bootstrap_owner()))
+    else:
+        log.warning("ADMIN_PATH не задан: админка выключена")
     yield
-    task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(BodyLimit, limit=64 * 1024)
+status_cache = TTLCache(10)
 
 
 @app.middleware("http")
@@ -63,10 +85,13 @@ async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
-    path = request.url.path
-    if path.startswith("/admin") or path.startswith("/api/admin"):
+    if ADMIN_PATH and request.url.path.startswith(ADMIN_PATH):
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' "
+            "https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     return resp
 
 
@@ -115,7 +140,7 @@ def health():
 
 @app.post("/api/status")
 def api_status(data: StatusIn):
-    st = db.status()
+    st = status_cache.get(db.status)
     my_team = None
     if data.init_data:
         try:
@@ -143,115 +168,17 @@ def api_register(data: Registration, bg: BackgroundTasks):
         raise HTTPException(422, str(exc))
     tg_id = int(user["id"])
     res = db.register(team_name, captain, contact, players, tg_id, user.get("username"))
+    status_cache.clear()
     bg.add_task(mirror_new_team, tg_id)
     bg.add_task(notify_admin, f"🛡 Новая команда #{res['place']}/{res['max_teams']}: "
                               f"{team_name} (капитан {captain}, {contact})")
     return {"ok": True, "place": res["place"], "total": res["total"], "max_teams": res["max_teams"]}
 
 
-# ---------- Админка ----------
+# ---------- Админка (по секретному адресу) ----------
 
-def request_ip(request: Request) -> str:
-    return client_ip(request.headers, request.client.host if request.client else "?")
-
-
-def is_admin(request: Request) -> bool:
-    return bool(ADMIN_PASSWORD) and check_session(request.cookies.get(COOKIE, ""), SESSION_SECRET,
-                                                  not_before=SESSIONS_VALID_FROM["t"])
-
-
-def require_admin(request: Request) -> None:
-    if not is_admin(request):
-        raise HTTPException(401, "Войдите заново")
-    if request.method != "GET" and request.headers.get("x-requested-with") != "exotic":
-        raise HTTPException(403, "Запрос отклонён")
-
-
-class LoginIn(BaseModel):
-    password: str = Field(max_length=200)
-
-
-class LimitIn(BaseModel):
-    max_teams: int = Field(ge=1, le=1000)
-
-
-@app.get("/admin")
-def admin_page(request: Request):
-    page = "admin.html" if is_admin(request) else "login.html"
-    return FileResponse(f"pages/{page}")
-
-
-@app.post("/api/admin/login")
-def admin_login(data: LoginIn, request: Request):
-    ip = request_ip(request)
-    if not ADMIN_PASSWORD or len(ADMIN_PASSWORD) < 12:
-        raise HTTPException(503, "Админка выключена: задайте ADMIN_PASSWORD (от 12 символов)")
-    if limiter.blocked(ip) or global_limiter.blocked("*"):
-        raise HTTPException(429, "Слишком много попыток. Подождите 15 минут")
-    if not hmac.compare_digest(data.password.encode(), ADMIN_PASSWORD.encode()):
-        limiter.fail(ip)
-        global_limiter.fail("*")
-        raise HTTPException(401, "Неверный пароль")
-    limiter.reset(ip)
-    resp = JSONResponse({"ok": True})
-    resp.set_cookie(COOKIE, make_session(SESSION_SECRET, SESSION_TTL), max_age=SESSION_TTL,
-                    httponly=True, secure=COOKIE_SECURE, samesite="strict", path="/")
-    return resp
-
-
-@app.post("/api/admin/logout")
-def admin_logout(request: Request):
-    if is_admin(request):
-        SESSIONS_VALID_FROM["t"] = time.time()
-    resp = JSONResponse({"ok": True})
-    resp.delete_cookie(COOKIE, path="/")
-    return resp
-
-
-@app.get("/api/admin/teams", dependencies=[Depends(require_admin)])
-def admin_teams():
-    st = db.status()
-    return {"taken": st["taken"], "max_teams": st["max_teams"], "teams": db.list_teams(),
-            "sheets": sheets.enabled}
-
-
-@app.post("/api/admin/limit", dependencies=[Depends(require_admin)])
-def admin_limit(data: LimitIn):
-    return {"max_teams": db.set_max(data.max_teams)}
-
-
-@app.delete("/api/admin/teams/{team_id}", dependencies=[Depends(require_admin)])
-def admin_delete(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62)):
-    if db.delete(team_id) is None:
-        raise HTTPException(404, "Команда не найдена")
-    bg.add_task(mirror_all)
-    return {"ok": True}
-
-
-@app.post("/api/admin/resync", dependencies=[Depends(require_admin)])
-def admin_resync():
-    if not sheets.enabled:
-        raise HTTPException(503, "Google Таблица не настроена")
-    if not mirror_all():
-        raise HTTPException(502, "Google не ответил, попробуйте позже")
-    return {"ok": True}
-
-
-@app.get("/api/admin/export.csv", dependencies=[Depends(require_admin)])
-def admin_export():
-    from sheets import HEADERS, team_to_row
-    buf = io.StringIO()
-    w = csv.writer(buf, delimiter=";")
-    w.writerow(HEADERS)
-    for t in db.list_teams():
-        w.writerow([_csv_safe(v) for v in team_to_row(t)])
-    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": 'attachment; filename="exotic-cup-teams.csv"'})
-
-
-def _csv_safe(v):
-    s = str(v)
-    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+if ADMIN_PATH:
+    app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE))
 
 
 @app.post("/tg/webhook")

@@ -117,3 +117,222 @@ GRANT SELECT ON teams TO exotic_app;
 GRANT EXECUTE ON FUNCTION register_team(text, text, text, jsonb, bigint, text),
                           delete_team(bigint), set_max_teams(int),
                           tournament_status(), list_teams() TO exotic_app;
+
+-- =====================================================================
+-- Администраторы, коды подтверждения из Telegram, журнал действий.
+-- Ошибки: EC020 нужен главный админ, EC021 нельзя над собой, EC022 логин занят, EC023 нет такого.
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS admins (
+    id              bigserial PRIMARY KEY,
+    login           text    NOT NULL CHECK (login ~ '^[a-z0-9_.-]{3,32}$'),
+    pw_hash         text    NOT NULL,
+    is_owner        boolean NOT NULL DEFAULT false,
+    active          boolean NOT NULL DEFAULT true,
+    tg_chat_id      bigint,
+    twofa           boolean NOT NULL DEFAULT false,
+    session_version int     NOT NULL DEFAULT 1,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT admins_twofa_needs_chat CHECK (NOT twofa OR tg_chat_id IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS admins_login_uniq ON admins (login);
+CREATE UNIQUE INDEX IF NOT EXISTS admins_one_owner ON admins (is_owner) WHERE is_owner;
+
+CREATE TABLE IF NOT EXISTS admin_codes (
+    admin_id   bigint PRIMARY KEY REFERENCES admins(id) ON DELETE CASCADE,
+    purpose    text   NOT NULL,
+    code_hash  text   NOT NULL,
+    chat_id    bigint,
+    expires_at timestamptz NOT NULL,
+    attempts   int    NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id      bigserial PRIMARY KEY,
+    at      timestamptz NOT NULL DEFAULT now(),
+    actor   text NOT NULL,
+    action  text NOT NULL,
+    details text NOT NULL DEFAULT ''
+);
+
+CREATE OR REPLACE FUNCTION _require_owner(p_actor bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM admins WHERE id = p_actor AND is_owner AND active) THEN
+        RAISE EXCEPTION 'Это может только главный администратор' USING ERRCODE = 'EC020';
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION admin_bootstrap(p_login text, p_hash text, p_reset_2fa boolean,
+                                           p_reset_password boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(4243);
+    IF NOT EXISTS (SELECT 1 FROM admins WHERE is_owner) THEN
+        INSERT INTO admins (login, pw_hash, is_owner) VALUES (lower(btrim(p_login)), p_hash, true);
+        RETURN;
+    END IF;
+    IF p_reset_2fa THEN
+        UPDATE admins SET twofa = false, tg_chat_id = NULL, session_version = session_version + 1
+        WHERE is_owner;
+    END IF;
+    IF p_reset_password THEN
+        UPDATE admins SET pw_hash = p_hash, active = true, session_version = session_version + 1
+        WHERE is_owner;
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION admin_by_login(p_login text)
+RETURNS TABLE (id bigint, login text, pw_hash text, is_owner boolean, active boolean,
+               tg_chat_id bigint, twofa boolean, session_version int)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT a.id, a.login, a.pw_hash, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version
+    FROM admins a WHERE a.login = lower(btrim(p_login));
+$$;
+
+CREATE OR REPLACE FUNCTION admin_by_id(p_id bigint)
+RETURNS TABLE (id bigint, login text, is_owner boolean, active boolean,
+               tg_chat_id bigint, twofa boolean, session_version int)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT a.id, a.login, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version
+    FROM admins a WHERE a.id = p_id;
+$$;
+
+CREATE OR REPLACE FUNCTION admin_list()
+RETURNS TABLE (id bigint, login text, is_owner boolean, active boolean, twofa boolean,
+               created text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT a.id, a.login, a.is_owner, a.active, a.twofa,
+           to_char(a.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI')
+    FROM admins a ORDER BY a.is_owner DESC, a.id;
+$$;
+
+CREATE OR REPLACE FUNCTION admin_create(p_actor bigint, p_login text, p_hash text) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_id bigint;
+BEGIN
+    PERFORM _require_owner(p_actor);
+    IF EXISTS (SELECT 1 FROM admins WHERE login = lower(btrim(p_login))) THEN
+        RAISE EXCEPTION 'Такой логин уже есть' USING ERRCODE = 'EC022';
+    END IF;
+    INSERT INTO admins (login, pw_hash) VALUES (lower(btrim(p_login)), p_hash) RETURNING id INTO v_id;
+    RETURN v_id;
+END $$;
+
+CREATE OR REPLACE FUNCTION admin_update(p_actor bigint, p_id bigint, p_login text, p_hash text,
+                                        p_active boolean, p_reset_2fa boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM _require_owner(p_actor);
+    IF NOT EXISTS (SELECT 1 FROM admins WHERE id = p_id) THEN
+        RAISE EXCEPTION 'Администратор не найден' USING ERRCODE = 'EC023';
+    END IF;
+    IF p_id = p_actor AND p_active IS FALSE THEN
+        RAISE EXCEPTION 'Нельзя отключить самого себя' USING ERRCODE = 'EC021';
+    END IF;
+    IF p_login IS NOT NULL AND EXISTS (SELECT 1 FROM admins
+                                       WHERE login = lower(btrim(p_login)) AND id <> p_id) THEN
+        RAISE EXCEPTION 'Такой логин уже есть' USING ERRCODE = 'EC022';
+    END IF;
+    UPDATE admins SET
+        login = COALESCE(lower(btrim(p_login)), login),
+        pw_hash = COALESCE(p_hash, pw_hash),
+        active = COALESCE(p_active, active),
+        twofa = CASE WHEN p_reset_2fa THEN false ELSE twofa END,
+        tg_chat_id = CASE WHEN p_reset_2fa THEN NULL ELSE tg_chat_id END,
+        session_version = session_version
+            + CASE WHEN p_hash IS NOT NULL OR p_active IS FALSE OR p_reset_2fa THEN 1 ELSE 0 END
+    WHERE id = p_id;
+END $$;
+
+CREATE OR REPLACE FUNCTION admin_delete(p_actor bigint, p_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM _require_owner(p_actor);
+    IF p_id = p_actor THEN
+        RAISE EXCEPTION 'Нельзя удалить самого себя' USING ERRCODE = 'EC021';
+    END IF;
+    DELETE FROM admins WHERE id = p_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Администратор не найден' USING ERRCODE = 'EC023';
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION admin_set_password(p_id bigint, p_hash text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE admins SET pw_hash = p_hash, session_version = session_version + 1 WHERE id = p_id;
+$$;
+
+CREATE OR REPLACE FUNCTION admin_set_2fa(p_id bigint, p_enabled boolean, p_chat_id bigint) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE admins SET twofa = p_enabled,
+                      tg_chat_id = CASE WHEN p_enabled THEN p_chat_id ELSE NULL END,
+                      session_version = session_version + 1
+    WHERE id = p_id;
+$$;
+
+CREATE OR REPLACE FUNCTION admin_logout(p_id bigint) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE admins SET session_version = session_version + 1 WHERE id = p_id;
+$$;
+
+CREATE OR REPLACE FUNCTION code_issue(p_admin bigint, p_purpose text, p_hash text,
+                                      p_chat_id bigint, p_ttl int) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    INSERT INTO admin_codes (admin_id, purpose, code_hash, chat_id, expires_at, attempts)
+    VALUES (p_admin, p_purpose, p_hash, p_chat_id, now() + make_interval(secs => p_ttl), 0)
+    ON CONFLICT (admin_id) DO UPDATE SET purpose = EXCLUDED.purpose, code_hash = EXCLUDED.code_hash,
+        chat_id = EXCLUDED.chat_id, expires_at = EXCLUDED.expires_at, attempts = 0;
+$$;
+
+-- Проверка кода. Возвращает статус, а не бросает ошибку: исключение откатило бы счётчик попыток.
+-- status: ok | wrong | exhausted (5 неверных, код удалён) | missing (нет, истёк или другая цель).
+CREATE OR REPLACE FUNCTION code_check(p_admin bigint, p_purpose text, p_hash text,
+                                      OUT status text, OUT chat_id bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE c admin_codes;
+BEGIN
+    SELECT * INTO c FROM admin_codes WHERE admin_id = p_admin FOR UPDATE;
+    IF NOT FOUND OR c.purpose <> p_purpose OR c.expires_at < now() THEN
+        status := 'missing'; RETURN;
+    END IF;
+    IF c.code_hash = p_hash THEN
+        DELETE FROM admin_codes WHERE admin_id = p_admin;
+        status := 'ok'; chat_id := c.chat_id; RETURN;
+    END IF;
+    IF c.attempts + 1 >= 5 THEN
+        DELETE FROM admin_codes WHERE admin_id = p_admin;
+        status := 'exhausted'; RETURN;
+    END IF;
+    UPDATE admin_codes SET attempts = attempts + 1 WHERE admin_id = p_admin;
+    status := 'wrong';
+END $$;
+
+CREATE OR REPLACE FUNCTION audit_add(p_actor text, p_action text, p_details text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    INSERT INTO audit_log (actor, action, details) VALUES (p_actor, p_action, left(COALESCE(p_details, ''), 500));
+$$;
+
+CREATE OR REPLACE FUNCTION audit_list(p_limit int)
+RETURNS TABLE (at text, actor text, action text, details text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT to_char(l.at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'), l.actor, l.action, l.details
+    FROM audit_log l ORDER BY l.id DESC LIMIT LEAST(GREATEST(p_limit, 1), 500);
+$$;
+
+REVOKE ALL ON admins, admin_codes, audit_log FROM PUBLIC;
+REVOKE ALL ON SEQUENCE admins_id_seq, audit_log_id_seq FROM PUBLIC;
+REVOKE ALL ON FUNCTION _require_owner(bigint),
+    admin_bootstrap(text, text, boolean, boolean), admin_by_login(text), admin_by_id(bigint),
+    admin_list(), admin_create(bigint, text, text),
+    admin_update(bigint, bigint, text, text, boolean, boolean), admin_delete(bigint, bigint),
+    admin_set_password(bigint, text), admin_set_2fa(bigint, boolean, bigint), admin_logout(bigint),
+    code_issue(bigint, text, text, bigint, int), code_check(bigint, text, text),
+    audit_add(text, text, text), audit_list(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION
+    admin_bootstrap(text, text, boolean, boolean), admin_by_login(text), admin_by_id(bigint),
+    admin_list(), admin_create(bigint, text, text),
+    admin_update(bigint, bigint, text, text, boolean, boolean), admin_delete(bigint, bigint),
+    admin_set_password(bigint, text), admin_set_2fa(bigint, boolean, bigint), admin_logout(bigint),
+    code_issue(bigint, text, text, bigint, int), code_check(bigint, text, text),
+    audit_add(text, text, text), audit_list(int) TO exotic_app;

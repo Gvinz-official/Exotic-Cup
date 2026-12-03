@@ -29,40 +29,14 @@ def verify_init_data(init_data: str, bot_token: str, max_age: int = 86400,
     return user
 
 
-def _sign(secret: str, payload: str) -> str:
-    return hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
-
-
-def session_key(secret: str, password: str) -> str:
-    """Ключ подписи сессий зависит от пароля: смена пароля выкидывает все старые входы."""
-    return hmac.new(secret.encode(), f"pw:{password}".encode(), hashlib.sha256).hexdigest()
-
-
-def make_session(secret: str, ttl: int = 43200, now: float | None = None) -> str:
-    iat = int(time.time() if now is None else now)
-    exp = iat + ttl
-    return f"{iat}.{exp}.{_sign(secret, f'admin:{iat}:{exp}')}"
-
-
-def check_session(token: str, secret: str, now: float | None = None, not_before: float = 0) -> bool:
-    try:
-        iat_s, exp_s, sig = (token or "").split(".", 2)
-        iat, exp = int(iat_s), int(exp_s)
-    except ValueError:
-        return False
-    if not hmac.compare_digest(sig.encode(), _sign(secret, f"admin:{iat}:{exp}").encode()):
-        return False
-    now = time.time() if now is None else now
-    return iat >= not_before and now <= exp
-
-
 def client_ip(headers, fallback: str) -> str:
     """IP посетителя за Cloudflare/Render. Левую часть X-Forwarded-For подделывает клиент,
-    поэтому берём заголовок Cloudflare, а без него — правый (добавленный прокси) адрес."""
-    for name in ("true-client-ip", "cf-connecting-ip"):
-        value = (headers.get(name) or "").strip()
-        if value:
-            return value
+    True-Client-IP есть только у Cloudflare Enterprise — ему не верим. Берём CF-Connecting-IP,
+    без него — правый (добавленный прокси) адрес. Подделка возможна при прямом заходе на origin,
+    поэтому жёсткая блокировка привязана к паре логин+IP, а не только к IP."""
+    value = (headers.get("cf-connecting-ip") or "").strip()
+    if value:
+        return value
     fwd = [p.strip() for p in (headers.get("x-forwarded-for") or "").split(",") if p.strip()]
     return fwd[-1] if fwd else fallback
 
@@ -92,3 +66,62 @@ class LoginLimiter:
 
     def reset(self, ip: str) -> None:
         self._fails.pop(ip, None)
+
+
+class TTLCache:
+    """Одно значение на ttl секунд (например, счётчик мест, чтобы не будить Neon на каждый запрос)."""
+
+    def __init__(self, ttl: float, clock=time.monotonic):
+        self.ttl, self.clock = ttl, clock
+        self._value, self._until = None, -1.0
+
+    def get(self, compute):
+        now = self.clock()
+        if now >= self._until:
+            self._value, self._until = compute(), now + self.ttl
+        return self._value
+
+    def clear(self) -> None:
+        self._until = -1.0
+
+
+class BodyLimit:
+    """ASGI-middleware: тело запроса больше limit байт → 413, не читая его в память целиком."""
+
+    def __init__(self, app, limit: int):
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        for key, value in scope.get("headers", []):
+            if key == b"content-length":
+                try:
+                    if int(value) > self.limit:
+                        return await self._reject(send)
+                except ValueError:
+                    return await self._reject(send)
+        seen = 0
+
+        async def limited():
+            nonlocal seen
+            message = await receive()
+            seen += len(message.get("body", b""))
+            if seen > self.limit:
+                raise _TooLarge()
+            return message
+
+        try:
+            await self.app(scope, limited, send)
+        except _TooLarge:
+            await self._reject(send)
+
+    @staticmethod
+    async def _reject(send):
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b'{"detail":"Request too large"}'})
+
+
+class _TooLarge(Exception):
+    pass

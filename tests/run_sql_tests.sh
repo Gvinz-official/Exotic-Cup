@@ -15,5 +15,5 @@ trap cleanup EXIT
 PSQL=("${RUN[@]}" "$PGBIN/psql" -h "$DIR" -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -q)
 "${PSQL[@]}" < "$ROOT/schema.sql"
 "${PSQL[@]}" < "$ROOT/schema.sql"
-"${PSQL[@]}" < "$ROOT/tests/sql/test_schema.sql"
+for t in "$ROOT"/tests/sql/test_*.sql; do echo "== $(basename "$t")"; "${PSQL[@]}" < "$t"; done
 echo "SQL tests: OK"

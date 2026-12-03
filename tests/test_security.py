@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from security import LoginLimiter, check_session, make_session, verify_init_data
+from security import LoginLimiter, verify_init_data
 
 TOKEN = "123456:TEST-token"
 
@@ -49,21 +49,6 @@ def test_empty_init_data_rejected():
         verify_init_data("", TOKEN, now=1500)
 
 
-def test_session_valid_until_ttl():
-    tok = make_session("s3cret", ttl=100, now=1000)
-    assert check_session(tok, "s3cret", now=1099)
-    assert not check_session(tok, "s3cret", now=1101)
-
-
-def test_session_rejects_tampering_and_other_secret():
-    tok = make_session("s3cret", ttl=100, now=1000)
-    iat, exp, sig = tok.split(".")
-    assert not check_session(f"{iat}.{int(exp) + 9999}.{sig}", "s3cret", now=1000)
-    assert not check_session(tok, "other", now=1000)
-    assert not check_session("garbage", "s3cret", now=1000)
-    assert not check_session("", "s3cret", now=1000)
-
-
 def test_limiter_blocks_after_five_fails_for_window():
     lim = LoginLimiter(max_fails=5, window=900)
     for _ in range(4):
@@ -86,8 +71,6 @@ from security import client_ip
 
 
 def test_client_ip_prefers_cloudflare_header():
-    h = {"true-client-ip": "9.9.9.9", "x-forwarded-for": "1.1.1.1, 2.2.2.2"}
-    assert client_ip(h, "10.0.0.1") == "9.9.9.9"
     assert client_ip({"cf-connecting-ip": "8.8.8.8"}, "10.0.0.1") == "8.8.8.8"
 
 
@@ -97,22 +80,62 @@ def test_client_ip_uses_rightmost_forwarded_for_not_spoofable_left():
 
 
 def test_non_ascii_tokens_do_not_crash():
-    assert not check_session("1.ж", "s3cret", now=0)
     with pytest.raises(ValueError):
         verify_init_data("auth_date=1&user=%7B%7D&hash=ж", TOKEN, now=1)
 
 
-from security import session_key
 
 
-def test_session_key_changes_with_password():
-    assert session_key("s", "password-one-123") != session_key("s", "password-two-123")
-    assert session_key("s", "pw-123456789012") == session_key("s", "pw-123456789012")
+def test_true_client_ip_is_not_trusted():
+    assert client_ip({"true-client-ip": "9.9.9.9", "x-forwarded-for": "1.1.1.1, 2.2.2.2"}, "10.0.0.1") == "2.2.2.2"
 
 
-def test_logout_revokes_sessions_issued_before():
-    tok = make_session("s3cret", ttl=1000, now=100)
-    assert check_session(tok, "s3cret", now=200, not_before=0)
-    assert not check_session(tok, "s3cret", now=200, not_before=150)
-    newer = make_session("s3cret", ttl=1000, now=160)
-    assert check_session(newer, "s3cret", now=200, not_before=150)
+import asyncio
+
+from security import BodyLimit, TTLCache
+
+
+def _run_app(limit, chunks, headers=()):
+    seen = {}
+
+    async def inner(scope, receive, send):
+        body = b""
+        while True:
+            m = await receive()
+            body += m.get("body", b"")
+            if not m.get("more_body"):
+                break
+        seen["body"] = body
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    msgs = [{"type": "http.request", "body": c, "more_body": i < len(chunks) - 1} for i, c in enumerate(chunks)]
+    sent = []
+
+    async def receive():
+        return msgs.pop(0)
+
+    async def send(m):
+        sent.append(m)
+
+    scope = {"type": "http", "headers": [(k.encode(), v.encode()) for k, v in headers]}
+    asyncio.run(BodyLimit(inner, limit)(scope, receive, send))
+    return sent[0]["status"], seen.get("body")
+
+
+def test_body_limit_passes_small_and_blocks_big():
+    assert _run_app(10, [b"12345"]) == (200, b"12345")
+    assert _run_app(10, [b"x"], headers=[("content-length", "999")])[0] == 413
+    assert _run_app(10, [b"123456", b"789012"])[0] == 413
+
+
+def test_ttl_cache():
+    now = [0.0]
+    calls = []
+    c = TTLCache(10, clock=lambda: now[0])
+    f = lambda: calls.append(1) or len(calls)  # noqa: E731
+    assert c.get(f) == 1 and c.get(f) == 1
+    now[0] = 11
+    assert c.get(f) == 2
+    c.clear()
+    assert c.get(f) == 3

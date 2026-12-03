@@ -3,52 +3,95 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Exotic Cup — вход для организаторов</title>
+<meta name="robots" content="noindex, nofollow">
+<title>Exotic Cup</title>
 <link rel="icon" href="/static/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/theme.css">
 <style>
   body { display: grid; place-items: center; padding: 20px; }
-  .card { width: min(380px, 100%); padding: 28px 24px; text-align: center; }
+  .card { width: min(400px, 100%); padding: 28px 24px; text-align: center; }
   .card img { width: 150px; margin: -10px auto 0; }
-  .card p { color: var(--muted); font-size: 14px; margin-bottom: 22px; }
+  .card p.lead { color: var(--muted); font-size: 14px; margin: 4px 0 22px; }
   form { text-align: left; display: grid; gap: 14px; }
   .btn { width: 100%; }
+  #code { font: 700 17px/1.2 ui-monospace, "SFMono-Regular", Menlo, monospace; letter-spacing: .06em; text-align: center; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .back { background: none; border: 0; color: var(--ice); font: 600 13px var(--body); cursor: pointer; justify-self: center; padding: 6px; }
 </style>
 </head>
 <body>
 <main class="frame card">
   <img class="logo" src="/static/logo.webp" alt="">
   <h1 class="sr-only">Exotic Cup</h1>
-  <p>Панель организатора</p>
-  <form id="f">
+  <p class="lead" id="lead">Панель организатора</p>
+
+  <form id="loginForm">
+    <div>
+      <label for="login">Логин</label>
+      <input id="login" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus>
+    </div>
     <div>
       <label for="pw">Пароль</label>
-      <input id="pw" type="password" autocomplete="current-password" required autofocus>
+      <input id="pw" type="password" autocomplete="current-password" maxlength="200" required>
     </div>
-    <button class="btn" type="submit" id="go">Войти</button>
+    <button class="btn" type="submit">Войти</button>
+  </form>
+
+  <form id="codeForm" class="hidden">
+    <p class="hint">Бот турнира прислал вам в Telegram код из 18 символов. Нажмите на него, чтобы скопировать, и вставьте сюда. Код действует 5 минут.</p>
+    <div>
+      <label for="code">Код из Telegram</label>
+      <input id="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="64" required>
+    </div>
+    <button class="btn" type="submit">Подтвердить вход</button>
+    <button class="back" type="button" id="back">Войти заново</button>
   </form>
 </main>
 <div class="toast" id="toast" role="status"></div>
 <script src="/static/snow.js" defer></script>
 <script>
-  const t = document.getElementById("toast");
-  document.getElementById("f").addEventListener("submit", async (e) => {
+(() => {
+  const BASE = location.pathname.replace(/\/+$/, "");
+  const $ = (id) => document.getElementById(id);
+  let timer;
+  function toast(msg) {
+    const t = $("toast"); t.textContent = msg; t.className = "toast show";
+    clearTimeout(timer); timer = setTimeout(() => (t.className = "toast"), 4500);
+  }
+  async function post(path, body) {
+    const r = await fetch(BASE + path, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "exotic" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(typeof j.detail === "string" ? j.detail : "Ошибка сервера"); e.status = r.status; throw e; }
+    return j;
+  }
+  function showCode() {
+    $("loginForm").classList.add("hidden"); $("codeForm").classList.remove("hidden");
+    $("lead").textContent = "Подтверждение входа"; $("code").value = ""; $("code").focus();
+  }
+  function showLogin() {
+    $("codeForm").classList.add("hidden"); $("loginForm").classList.remove("hidden");
+    $("lead").textContent = "Панель организатора"; $("pw").value = ""; $("pw").focus();
+  }
+  $("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const btn = document.getElementById("go"); btn.disabled = true;
+    const btn = e.submitter || e.target.querySelector("[type=submit]"); btn.disabled = true;
     try {
-      const r = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: document.getElementById("pw").value }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.detail || "Не удалось войти");
-      location.reload();
-    } catch (err) {
-      t.textContent = err.message; t.className = "toast show";
-      setTimeout(() => (t.className = "toast"), 4000);
-      btn.disabled = false;
-    }
+      const j = await post("/api/login", { login: $("login").value.trim(), password: $("pw").value });
+      if (j.need_code) showCode(); else location.reload();
+    } catch (err) { toast(err.message); $("pw").value = ""; }
+    finally { btn.disabled = false; }
   });
+  $("codeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = e.submitter || e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try { await post("/api/verify", { code: $("code").value.trim() }); location.reload(); }
+    catch (err) { toast(err.message); if (err.status === 429 || /заново/.test(err.message)) showLogin(); else $("code").select(); }
+    finally { btn.disabled = false; }
+  });
+  $("back").addEventListener("click", showLogin);
+})();
 </script>
 </body>
 </html>

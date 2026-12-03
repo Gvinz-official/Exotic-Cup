@@ -32,20 +32,31 @@ def handler(route, request):
         return route.fulfill(body=f.read_bytes(), content_type=ctype)
     if path == "/":
         return route.fulfill(body=(ROOT / "static/index.html").read_bytes(), content_type="text/html")
-    if path == "/admin":
+    if path == "/panel-test":
         return route.fulfill(body=(ROOT / "pages/admin.html").read_bytes(), content_type="text/html")
     if path == "/login":
         return route.fulfill(body=(ROOT / "pages/login.html").read_bytes(), content_type="text/html")
+    if path == "/login/api/login":
+        return route.fulfill(json={"ok": True, "need_code": True})
+    if path == "/panel-test/api/me":
+        return route.fulfill(json=STATE["me"])
+    if path == "/panel-test/api/admins":
+        return route.fulfill(json={"admins": [
+            {"id": 1, "login": "boss", "is_owner": True, "active": True, "twofa": True, "created": "03.12.2026 22:10"},
+            {"id": 2, "login": "<img src=x onerror=alert(3)>", "is_owner": False, "active": False, "twofa": True, "created": "03.12.2026 22:20"}]})
+    if path == "/panel-test/api/audit":
+        return route.fulfill(json={"entries": [{"at": "03.12.2026 22:30", "actor": "boss", "action": "лимит команд", "details": "32 → 48"}]})
     if path == "/api/status":
         return route.fulfill(json=STATE["status"])
     if path == "/api/register":
         return route.fulfill(json={"ok": True, "place": 13, "total": 13, "max_teams": 32})
-    if path == "/api/admin/teams":
+    if path == "/panel-test/api/teams":
         return route.fulfill(json={"taken": 2, "max_teams": 32, "teams": TEAMS, "sheets": True})
     return route.fulfill(status=404, json={"detail": "nope"})
 
 
-STATE = {"status": {"taken": 12, "max_teams": 32, "open": True, "my_team": None}}
+STATE = {"status": {"taken": 12, "max_teams": 32, "open": True, "my_team": None},
+         "me": {"id": 1, "login": "boss", "is_owner": True, "twofa": False, "tg_chat_id": None}}
 
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
@@ -101,24 +112,47 @@ with sync_playwright() as pw:
     pg.screenshot(path=OUT / "6-mine.png")
 
     pg = page(viewport={"width": 1280, "height": 800})
-    pg.goto("http://ec.test/admin")
+    pg.goto("http://ec.test/panel-test")
     pg.wait_for_timeout(400)
     pg.screenshot(path=OUT / "7-admin.png", full_page=True)
     assert "<script>alert(1)</script>" in pg.inner_text("#rows"), "xss text not shown literally"
     assert pg.query_selector("#rows script") is None and pg.query_selector("#rows img") is None, "markup injected"
-    pg.click(".del")
+    pg.click(".mini-btn.danger")
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "8-admin-confirm.png")
+    pg.keyboard.press("Escape")
+    pg.click('[data-tab="profile"]')
+    pg.wait_for_timeout(200)
+    pg.screenshot(path=OUT / "11-profile.png", full_page=True)
+    pg.click('[data-tab="admins"]')
+    pg.wait_for_timeout(300)
+    assert "<img src=x" in pg.inner_text("#adminRows") and pg.query_selector("#adminRows img") is None, "admin xss"
+    pg.click("#adminRows .mini-btn")
+    pg.wait_for_timeout(200)
+    pg.screenshot(path=OUT / "12-admins.png", full_page=True)
+    pg.click('[data-tab="audit"]')
+    pg.wait_for_timeout(300)
+    pg.screenshot(path=OUT / "13-audit.png")
 
+    STATE["me"] = {"id": 2, "login": "helper", "is_owner": False, "twofa": True, "tg_chat_id": 555}
     pg = page(**mobile)
-    pg.goto("http://ec.test/admin")
+    pg.goto("http://ec.test/panel-test")
     pg.wait_for_timeout(400)
+    assert not pg.is_visible('[data-tab="admins"]'), "regular admin sees admins tab"
+    pg.click('[data-tab="profile"]')
+    pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "9-admin-mobile.png", full_page=True)
 
     pg = page(**mobile)
     pg.goto("http://ec.test/login")
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "10-login.png")
+    pg.fill("#login", "boss")
+    pg.fill("#pw", "whatever-password")
+    pg.click("#loginForm .btn")
+    pg.wait_for_timeout(300)
+    assert pg.is_visible("#codeForm"), "code step not shown"
+    pg.screenshot(path=OUT / "14-login-code.png")
     b.close()
 
 print("page errors:", errors or "none")
