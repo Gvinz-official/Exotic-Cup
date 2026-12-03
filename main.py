@@ -4,11 +4,9 @@ import csv
 import hashlib
 import hmac
 import io
-import json
 import logging
 import os
 import time
-import urllib.request
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
@@ -22,6 +20,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 
 import db  # noqa: E402
 import keepalive  # noqa: E402
+import notify  # noqa: E402
 from roster import clean_text, validate_roster  # noqa: E402
 from security import (LoginLimiter, check_session, client_ip, make_session,  # noqa: E402
                       session_key, verify_init_data)
@@ -32,7 +31,7 @@ log = logging.getLogger("exotic")
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
-ADMIN_CHAT_ID = os.getenv("ADMIN_CHAT_ID", "")
+ADMIN_CHAT_IDS = notify.parse_chat_ids(os.getenv("ADMIN_CHAT_ID"))
 SESSION_SECRET = session_key(os.getenv("SESSION_SECRET") or hashlib.sha256(
     f"exotic:{BOT_TOKEN}".encode()).hexdigest(), ADMIN_PASSWORD)
 SESSIONS_VALID_FROM = {"t": 0.0}  # «Выйти» отзывает все сессии, выданные раньше
@@ -74,15 +73,7 @@ async def db_error(_req: Request, exc: db.DbError):
 
 
 def notify_admin(text: str) -> None:
-    if not ADMIN_CHAT_ID:
-        return
-    try:
-        body = json.dumps({"chat_id": ADMIN_CHAT_ID, "text": text}).encode()
-        req = urllib.request.Request(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", body,
-                                     {"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10)
-    except Exception:
-        log.warning("Не удалось отправить уведомление админу")
+    notify.send(BOT_TOKEN, ADMIN_CHAT_IDS, text)
 
 
 def mirror_new_team(tg_id: int) -> None:
