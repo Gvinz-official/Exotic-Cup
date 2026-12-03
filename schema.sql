@@ -19,6 +19,20 @@ CREATE TABLE IF NOT EXISTS settings (
     value text NOT NULL
 );
 INSERT INTO settings (key, value) VALUES ('max_teams', '32') ON CONFLICT (key) DO NOTHING;
+INSERT INTO settings (key, value) VALUES ('registration_open', '1'), ('bracket_state', 'none')
+ON CONFLICT (key) DO NOTHING;
+
+-- Сетка на вылет: матч (round, slot) питает (round+1, slot/2), чётный slot → team_a, нечётный → team_b.
+CREATE TABLE IF NOT EXISTS matches (
+    id      bigserial PRIMARY KEY,
+    round   int NOT NULL CHECK (round >= 1),
+    slot    int NOT NULL CHECK (slot >= 0),
+    team_a  bigint REFERENCES teams(id),
+    team_b  bigint REFERENCES teams(id),
+    winner  bigint REFERENCES teams(id),
+    UNIQUE (round, slot),
+    CHECK (winner IS NULL OR winner = team_a OR winner = team_b)
+);
 
 -- Регистрация: одна транзакция под блокировкой, поэтому две заявки
 -- на последнее место не пройдут обе.
@@ -34,6 +48,10 @@ DECLARE
     v_name text := btrim(p_team);
 BEGIN
     PERFORM pg_advisory_xact_lock(4242);
+    IF COALESCE((SELECT value FROM settings WHERE key = 'registration_open'), '1') <> '1'
+       OR COALESCE((SELECT value FROM settings WHERE key = 'bracket_state'), 'none') <> 'none' THEN
+        RAISE EXCEPTION 'Регистрация закрыта' USING ERRCODE = 'EC035';
+    END IF;
     SELECT value::int INTO v_max FROM settings WHERE key = 'max_teams';
     SELECT count(*) INTO v_total FROM teams;
     IF v_total >= v_max THEN
@@ -60,6 +78,14 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE v_tg bigint;
 BEGIN
     PERFORM pg_advisory_xact_lock(4242);
+    IF COALESCE((SELECT value FROM settings WHERE key = 'bracket_state'), 'none') = 'locked' THEN
+        RAISE EXCEPTION 'Сетка закреплена: удалять команды нельзя' USING ERRCODE = 'EC030';
+    END IF;
+    -- черновик сетки становится неверным без команды: удаляем его
+    IF EXISTS (SELECT 1 FROM teams WHERE id = p_id) THEN
+        DELETE FROM matches;
+        UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
+    END IF;
     DELETE FROM teams WHERE id = p_id RETURNING tg_id INTO v_tg;
     RETURN v_tg;
 END $$;
@@ -336,3 +362,197 @@ GRANT EXECUTE ON FUNCTION
     admin_set_password(bigint, text), admin_set_2fa(bigint, boolean, bigint), admin_logout(bigint),
     code_issue(bigint, text, text, bigint, int), code_check(bigint, text, text),
     audit_add(text, text, text), audit_list(int) TO exotic_app;
+
+
+-- =====================================================================
+-- Закрытие регистрации и сетка на вылет.
+-- EC030 сетка закреплена, EC031 меньше 2 команд, EC032 сначала закройте регистрацию,
+-- EC033 матч не готов / команда не из матча / победитель уже есть, EC034 отменить нельзя,
+-- EC035 регистрация закрыта, EC036 сетка не собрана или не закреплена.
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION _bracket_state() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT COALESCE((SELECT value FROM settings WHERE key = 'bracket_state'), 'none');
+$$;
+
+CREATE OR REPLACE FUNCTION bracket_state() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT _bracket_state();
+$$;
+
+CREATE OR REPLACE FUNCTION tournament_info()
+RETURNS TABLE (taken int, max_teams int, registration_open boolean, bracket_state text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT (SELECT count(*)::int FROM teams),
+           (SELECT value::int FROM settings WHERE key = 'max_teams'),
+           COALESCE((SELECT value FROM settings WHERE key = 'registration_open'), '1') = '1',
+           _bracket_state();
+$$;
+
+CREATE OR REPLACE FUNCTION set_registration(p_open boolean) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    IF p_open AND _bracket_state() = 'locked' THEN
+        RAISE EXCEPTION 'Сетка закреплена: открыть регистрацию нельзя' USING ERRCODE = 'EC030';
+    END IF;
+    IF p_open AND _bracket_state() = 'draft' THEN
+        DELETE FROM matches;
+        UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
+    END IF;
+    UPDATE settings SET value = CASE WHEN p_open THEN '1' ELSE '0' END WHERE key = 'registration_open';
+    RETURN _bracket_state();
+END $$;
+
+-- Записать команду в слот следующего матча (или убрать, если p_team IS NULL).
+CREATE OR REPLACE FUNCTION _feed_next(p_round int, p_slot int, p_team bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF p_slot % 2 = 0 THEN
+        UPDATE matches SET team_a = p_team WHERE round = p_round + 1 AND slot = p_slot / 2;
+    ELSE
+        UPDATE matches SET team_b = p_team WHERE round = p_round + 1 AND slot = p_slot / 2;
+    END IF;
+END $$;
+
+-- Собрать или перемешать черновик сетки: случайные пары и случайные пропуски.
+CREATE OR REPLACE FUNCTION bracket_build() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE
+    v_teams bigint[];
+    v_n int;
+    v_size int := 2;
+    v_rounds int := 1;
+    v_byes int[];
+    v_i int := 1;
+    v_slot int;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    IF _bracket_state() = 'locked' THEN
+        RAISE EXCEPTION 'Сетка закреплена: перемешивать нельзя' USING ERRCODE = 'EC030';
+    END IF;
+    IF COALESCE((SELECT value FROM settings WHERE key = 'registration_open'), '1') = '1' THEN
+        RAISE EXCEPTION 'Сначала закройте регистрацию' USING ERRCODE = 'EC032';
+    END IF;
+    SELECT array_agg(id ORDER BY random()) INTO v_teams FROM teams;
+    v_n := COALESCE(array_length(v_teams, 1), 0);
+    IF v_n < 2 THEN
+        RAISE EXCEPTION 'Для сетки нужно хотя бы 2 команды' USING ERRCODE = 'EC031';
+    END IF;
+    WHILE v_size < v_n LOOP
+        v_size := v_size * 2;
+        v_rounds := v_rounds + 1;
+    END LOOP;
+
+    DELETE FROM matches;
+    FOR r IN 1..v_rounds LOOP
+        INSERT INTO matches (round, slot)
+        SELECT r, s FROM generate_series(0, v_size / (2 ^ r)::int - 1) s;
+    END LOOP;
+
+    -- случайные матчи первого раунда получают пропуск (не больше одного на матч)
+    SELECT COALESCE(array_agg(s), '{}') INTO v_byes FROM (
+        SELECT s FROM generate_series(0, v_size / 2 - 1) s ORDER BY random() LIMIT v_size - v_n
+    ) t;
+    FOR v_slot IN 0..(v_size / 2 - 1) LOOP
+        IF v_slot = ANY (v_byes) THEN
+            UPDATE matches SET team_a = v_teams[v_i], winner = v_teams[v_i]
+            WHERE round = 1 AND slot = v_slot;
+            PERFORM _feed_next(1, v_slot, v_teams[v_i]);
+            v_i := v_i + 1;
+        ELSE
+            UPDATE matches SET team_a = v_teams[v_i], team_b = v_teams[v_i + 1]
+            WHERE round = 1 AND slot = v_slot;
+            v_i := v_i + 2;
+        END IF;
+    END LOOP;
+    UPDATE settings SET value = 'draft' WHERE key = 'bracket_state';
+END $$;
+
+CREATE OR REPLACE FUNCTION bracket_lock() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    IF _bracket_state() = 'locked' THEN
+        RAISE EXCEPTION 'Сетка уже закреплена' USING ERRCODE = 'EC030';
+    END IF;
+    IF _bracket_state() <> 'draft' THEN
+        RAISE EXCEPTION 'Сначала соберите сетку' USING ERRCODE = 'EC036';
+    END IF;
+    UPDATE settings SET value = 'locked' WHERE key = 'bracket_state';
+END $$;
+
+CREATE OR REPLACE FUNCTION bracket_get()
+RETURNS TABLE (id bigint, round int, slot int, team_a bigint, team_a_name text,
+               team_b bigint, team_b_name text, winner bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT m.id, m.round, m.slot, m.team_a, a.team_name, m.team_b, b.team_name, m.winner
+    FROM matches m
+    LEFT JOIN teams a ON a.id = m.team_a
+    LEFT JOIN teams b ON b.id = m.team_b
+    ORDER BY m.round, m.slot;
+$$;
+
+CREATE OR REPLACE FUNCTION match_win(p_match bigint, p_team bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE m matches;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    IF _bracket_state() <> 'locked' THEN
+        RAISE EXCEPTION 'Сначала закрепите сетку' USING ERRCODE = 'EC036';
+    END IF;
+    SELECT * INTO m FROM matches WHERE id = p_match;
+    IF NOT FOUND OR m.team_a IS NULL OR m.team_b IS NULL THEN
+        RAISE EXCEPTION 'В матче ещё нет обеих команд' USING ERRCODE = 'EC033';
+    END IF;
+    IF m.winner IS NOT NULL THEN
+        RAISE EXCEPTION 'Победитель уже отмечен' USING ERRCODE = 'EC033';
+    END IF;
+    IF p_team IS DISTINCT FROM m.team_a AND p_team IS DISTINCT FROM m.team_b THEN
+        RAISE EXCEPTION 'Этой команды нет в матче' USING ERRCODE = 'EC033';
+    END IF;
+    UPDATE matches SET winner = p_team WHERE id = p_match;
+    PERFORM _feed_next(m.round, m.slot, p_team);
+END $$;
+
+CREATE OR REPLACE FUNCTION match_undo(p_match bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE m matches; nxt matches;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    IF _bracket_state() <> 'locked' THEN
+        RAISE EXCEPTION 'Сначала закрепите сетку' USING ERRCODE = 'EC036';
+    END IF;
+    SELECT * INTO m FROM matches WHERE id = p_match;
+    IF NOT FOUND OR m.winner IS NULL OR m.team_a IS NULL OR m.team_b IS NULL THEN
+        RAISE EXCEPTION 'Здесь нечего отменять' USING ERRCODE = 'EC034';
+    END IF;
+    SELECT * INTO nxt FROM matches WHERE round = m.round + 1 AND slot = m.slot / 2;
+    IF FOUND AND nxt.winner IS NOT NULL THEN
+        RAISE EXCEPTION 'Следующий матч уже сыгран — сначала отмените его' USING ERRCODE = 'EC034';
+    END IF;
+    UPDATE matches SET winner = NULL WHERE id = p_match;
+    PERFORM _feed_next(m.round, m.slot, NULL);
+END $$;
+
+-- Регистрации по дням (по Ташкенту) за последние p_days дней, включая дни без заявок.
+CREATE OR REPLACE FUNCTION registrations_by_day(p_days int)
+RETURNS TABLE (day text, n int)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT to_char(d, 'DD.MM'), COALESCE(c.n, 0)::int
+    FROM generate_series((now() AT TIME ZONE 'Asia/Tashkent')::date - (LEAST(GREATEST(p_days, 1), 90) - 1),
+                         (now() AT TIME ZONE 'Asia/Tashkent')::date, interval '1 day') d
+    LEFT JOIN (SELECT (created_at AT TIME ZONE 'Asia/Tashkent')::date AS dd, count(*) AS n
+               FROM teams GROUP BY 1) c ON c.dd = d::date
+    ORDER BY d;
+$$;
+
+REVOKE ALL ON matches FROM PUBLIC;
+REVOKE ALL ON SEQUENCE matches_id_seq FROM PUBLIC;
+REVOKE ALL ON FUNCTION _bracket_state(), _feed_next(int, int, bigint), bracket_state(),
+    tournament_info(), set_registration(boolean), bracket_build(), bracket_lock(), bracket_get(),
+    match_win(bigint, bigint), match_undo(bigint), registrations_by_day(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION bracket_state(), tournament_info(), set_registration(boolean),
+    bracket_build(), bracket_lock(), bracket_get(), match_win(bigint, bigint), match_undo(bigint),
+    registrations_by_day(int) TO exotic_app;
