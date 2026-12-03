@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import db
+from bracket import shape_bracket
 from admin_service import CODE_TTL, SESSION_TTL, AdminService, AuthError
 from security import client_ip
 from sheets import HEADERS, team_to_row
@@ -55,12 +56,21 @@ class LimitIn(BaseModel):
     max_teams: int = Field(ge=1, le=1000)
 
 
+class RegistrationIn(BaseModel):
+    open: bool
+
+
+class WinIn(BaseModel):
+    team_id: int = Field(ge=1, le=2**62)
+
+
 def _csv_safe(v) -> str:
     s = str(v)
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
 
-def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secure: bool) -> APIRouter:
+def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secure: bool,
+                  on_change=lambda: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -230,15 +240,15 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.get(base + "/api/teams")
     def teams(admin: dict = Depends(me)):
-        st = db.status()
-        return {"taken": st["taken"], "max_teams": st["max_teams"], "teams": db.list_teams(),
-                "sheets": sheets.enabled}
+        st = db.info()
+        return {**st, "teams": db.list_teams(), "sheets": sheets.enabled}
 
     @r.post(base + "/api/limit")
     def set_limit(data: LimitIn, admin: dict = Depends(me)):
         old = db.status()["max_teams"]
         new = db.set_max(data.max_teams)
         db.audit_add(admin["login"], "лимит команд", f"{old} → {new}")
+        on_change()
         return {"max_teams": new}
 
     @r.delete(base + "/api/teams/{team_id}")
@@ -248,6 +258,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         if db.delete(team_id) is None:
             raise HTTPException(404, "Команда не найдена")
         db.audit_add(admin["login"], "удалил команду", name or f"#{team_id}")
+        on_change()
         bg.add_task(mirror_all)
         return {"ok": True}
 
@@ -268,5 +279,70 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             w.writerow([_csv_safe(v) for v in team_to_row(t)])
         return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="exotic-cup-teams.csv"'})
+
+    # ---------- дашборд, регистрация, сетка ----------
+
+    @r.get(base + "/api/dashboard")
+    def dashboard(admin: dict = Depends(me)):
+        teams_all = db.list_teams()
+        b = shape_bracket(db.bracket_rows(), db.info()["bracket_state"])
+        return {**db.info(), "by_day": db.registrations_by_day(14),
+                "recent": [{k: t[k] for k in ("place", "team_name", "captain", "created")}
+                           for t in reversed(teams_all[-5:])],
+                "champion": b["champion"],
+                "round": next((rd["title"] for rd in b["rounds"]
+                               if any(m["winner"] is None and m["a"] and m["b"] for m in rd["matches"])),
+                              None)}
+
+    @r.post(base + "/api/registration")
+    def registration(data: RegistrationIn, admin: dict = Depends(me)):
+        before = db.info()["bracket_state"]
+        state = db.set_registration(data.open)
+        details = "черновик сетки удалён" if before == "draft" and state == "none" else ""
+        db.audit_add(admin["login"], "открыл регистрацию" if data.open else "закрыл регистрацию", details)
+        on_change()
+        return {"ok": True, "bracket_state": state}
+
+    @r.get(base + "/api/bracket")
+    def bracket_view(admin: dict = Depends(me)):
+        return shape_bracket(db.bracket_rows(), db.info()["bracket_state"])
+
+    @r.post(base + "/api/bracket/build")
+    def bracket_build(admin: dict = Depends(me)):
+        db.bracket_build()
+        db.audit_add(admin["login"], "перемешал сетку")
+        return shape_bracket(db.bracket_rows(), "draft")
+
+    @r.post(base + "/api/bracket/lock")
+    def bracket_lock(admin: dict = Depends(me)):
+        db.bracket_lock()
+        db.audit_add(admin["login"], "закрепил сетку")
+        on_change()
+        return shape_bracket(db.bracket_rows(), "locked")
+
+    def _match_label(match_id: int, team_id: int | None = None) -> str:
+        row = next((m for m in db.bracket_rows() if m["id"] == match_id), None)
+        if not row:
+            return f"матч #{match_id}"
+        names = f"{row['team_a_name'] or '—'} vs {row['team_b_name'] or '—'}"
+        if team_id is not None:
+            win = row["team_a_name"] if team_id == row["team_a"] else row["team_b_name"]
+            return f"{names}: победила {win}"
+        return names
+
+    @r.post(base + "/api/matches/{match_id}/win")
+    def match_win(data: WinIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        db.match_win(match_id, data.team_id)
+        db.audit_add(admin["login"], "результат матча", _match_label(match_id, data.team_id))
+        on_change()
+        return shape_bracket(db.bracket_rows(), "locked")
+
+    @r.post(base + "/api/matches/{match_id}/undo")
+    def match_undo(match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        label = _match_label(match_id)
+        db.match_undo(match_id)
+        db.audit_add(admin["login"], "отменил результат", label)
+        on_change()
+        return shape_bracket(db.bracket_rows(), "locked")
 
     return r

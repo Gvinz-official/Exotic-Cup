@@ -12,7 +12,9 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 log = logging.getLogger("exotic.db")
 
 _CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422,
-          "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404}
+          "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
+          "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
+          "EC036": 409}
 
 
 class DbError(Exception):
@@ -150,3 +152,38 @@ def audit_add(actor: str, action: str, details: str = "") -> None:
 
 def audit_list(limit: int = 200) -> list[dict]:
     return _call("SELECT * FROM audit_list(%s)", (limit,))
+
+
+# ---------- Регистрация и сетка ----------
+
+def info() -> dict:
+    """taken, max_teams, registration_open, bracket_state"""
+    return _call("SELECT * FROM tournament_info()")[0]
+
+
+def set_registration(is_open: bool) -> str:
+    return _call("SELECT set_registration(%s) AS state", (is_open,))[0]["state"]
+
+
+def bracket_build() -> None:
+    _call("SELECT bracket_build()")
+
+
+def bracket_lock() -> None:
+    _call("SELECT bracket_lock()")
+
+
+def bracket_rows() -> list[dict]:
+    return _call("SELECT * FROM bracket_get()")
+
+
+def match_win(match_id: int, team_id: int) -> None:
+    _call("SELECT match_win(%s, %s)", (match_id, team_id))
+
+
+def match_undo(match_id: int) -> None:
+    _call("SELECT match_undo(%s)", (match_id,))
+
+
+def registrations_by_day(days: int = 14) -> list[dict]:
+    return _call("SELECT * FROM registrations_by_day(%s)", (days,))

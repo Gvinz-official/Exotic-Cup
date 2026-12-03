@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import time
+from typing import Any
 from urllib.parse import parse_qsl
 
 
@@ -75,7 +76,7 @@ class TTLCache:
         self.ttl, self.clock = ttl, clock
         self._value, self._until = None, -1.0
 
-    def get(self, compute):
+    def get(self, compute) -> Any:
         now = self.clock()
         if now >= self._until:
             self._value, self._until = compute(), now + self.ttl

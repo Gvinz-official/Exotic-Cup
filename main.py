@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
 import admin  # noqa: E402
+from bracket import shape_bracket  # noqa: E402
 import bot  # noqa: E402
 import db  # noqa: E402
 import keepalive  # noqa: E402
@@ -78,6 +79,19 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(BodyLimit, limit=64 * 1024)
 status_cache = TTLCache(10)
+bracket_cache = TTLCache(15)
+
+
+def clear_public_caches() -> None:
+    status_cache.clear()
+    bracket_cache.clear()
+
+
+def public_bracket() -> dict:
+    info = db.info()
+    if info["bracket_state"] != "locked":
+        return {"state": info["bracket_state"], "rounds": [], "champion": None}
+    return shape_bracket(db.bracket_rows(), "locked", public=True)
 
 
 @app.middleware("http")
@@ -140,7 +154,7 @@ def health():
 
 @app.post("/api/status")
 def api_status(data: StatusIn):
-    st = status_cache.get(db.status)
+    st = status_cache.get(db.info)
     my_team = None
     if data.init_data:
         try:
@@ -149,8 +163,15 @@ def api_status(data: StatusIn):
             my_team = public_team(team) if team else None
         except ValueError:
             pass
-    return {"taken": st["taken"], "max_teams": st["max_teams"],
-            "open": st["taken"] < st["max_teams"], "my_team": my_team}
+    is_open = st["registration_open"] and st["bracket_state"] == "none" and st["taken"] < st["max_teams"]
+    return {"taken": st["taken"], "max_teams": st["max_teams"], "open": is_open,
+            "registration_open": st["registration_open"], "bracket_state": st["bracket_state"],
+            "my_team": my_team}
+
+
+@app.get("/api/bracket")
+def api_bracket():
+    return bracket_cache.get(public_bracket)
 
 
 @app.post("/api/register")
@@ -168,7 +189,7 @@ def api_register(data: Registration, bg: BackgroundTasks):
         raise HTTPException(422, str(exc))
     tg_id = int(user["id"])
     res = db.register(team_name, captain, contact, players, tg_id, user.get("username"))
-    status_cache.clear()
+    clear_public_caches()
     bg.add_task(mirror_new_team, tg_id)
     bg.add_task(notify_admin, f"🛡 Новая команда #{res['place']}/{res['max_teams']}: "
                               f"{team_name} (капитан {captain}, {contact})")
@@ -178,7 +199,8 @@ def api_register(data: Registration, bg: BackgroundTasks):
 # ---------- Админка (по секретному адресу) ----------
 
 if ADMIN_PATH:
-    app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE))
+    app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE,
+                                           clear_public_caches))
 
 
 @app.post("/tg/webhook")
