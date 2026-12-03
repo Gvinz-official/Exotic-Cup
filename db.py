@@ -1,5 +1,6 @@
 """Доступ к Neon. Соединение на каждый запрос (без пула), чтобы база могла засыпать.
 Вся логика — в функциях schema.sql, здесь только их вызовы с параметрами."""
+import logging
 import os
 
 import psycopg
@@ -7,6 +8,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
+
+log = logging.getLogger("exotic.db")
 
 _CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422}
 
@@ -19,12 +22,14 @@ class DbError(Exception):
 
 def _connect():
     if not DATABASE_URL:
+        log.error("Neon: переменная DATABASE_URL не задана")
         raise DbError(503, "База данных не настроена")
     kwargs = {} if "sslmode=" in DATABASE_URL else {"sslmode": "require"}
     try:
         return psycopg.connect(DATABASE_URL, autocommit=True, connect_timeout=15, prepare_threshold=None,
                                row_factory=dict_row, **kwargs)
     except psycopg.OperationalError as exc:
+        log.error("Neon: не удалось подключиться: %s", str(exc).strip())
         raise DbError(503, "База данных недоступна, попробуйте через минуту") from exc
 
 
@@ -40,6 +45,7 @@ def _call(sql: str, params: tuple = ()) -> list[dict]:
                 raise DbError(409, "Такая команда уже зарегистрирована") from exc
             if code == "23514":
                 raise DbError(422, "Проверьте длину названия, имени капитана и контакта") from exc
+            log.error("Neon: ошибка запроса %s: %s", code, str(exc).strip())
             if isinstance(exc, psycopg.OperationalError):
                 raise DbError(503, "База данных недоступна, попробуйте через минуту") from exc
             raise
