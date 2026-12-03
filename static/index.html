@@ -19,9 +19,14 @@
   .stage { position: relative; height: clamp(250px, 64vw, 330px); margin: -18px -14px 0; overflow: hidden; }
   .stage::after { content: ""; position: absolute; inset: auto 0 0 0; height: 45%;
                   background: linear-gradient(180deg, transparent, #081127 92%); pointer-events: none; }
-  .hero { position: absolute; right: -16%; top: 0; height: 100%; width: auto; max-width: none;
-          filter: drop-shadow(0 0 30px rgba(62,139,255,.35)); }
-  .stage-logo { position: absolute; left: 2%; top: 6%; width: min(190px, 48vw); z-index: 1;
+  .hero { position: absolute; right: -24%; top: 0; height: 100%; width: auto; max-width: none;
+          filter: drop-shadow(0 0 30px rgba(62,139,255,.35));
+          -webkit-mask: linear-gradient(90deg, transparent 0, rgba(0,0,0,.35) 22%, #000 46%);
+          mask: linear-gradient(90deg, transparent 0, rgba(0,0,0,.35) 22%, #000 46%); }
+  .stage::before { content: ""; position: absolute; left: -10%; top: -6%; width: 70%; height: 90%; z-index: 1;
+                   background: radial-gradient(closest-side, rgba(8,17,39,.85), transparent); pointer-events: none; }
+  .stage-logo { position: absolute; left: 1%; top: 7%; width: min(170px, 42vw); z-index: 2;
+                filter: drop-shadow(0 6px 18px rgba(0,0,0,.55));
                 animation: arrive .9s cubic-bezier(.2,1.3,.4,1) both; }
   @keyframes arrive { from { opacity: 0; transform: translateY(-14px) scale(.92); } to { opacity: 1; transform: none; } }
 
@@ -256,7 +261,7 @@
 
     <section class="frame">
       <h2 class="gold-text">Основной состав</h2>
-      <p class="hint">Ник, игровой ID и сервер — как в профиле MLBB. Пример: 123456789 (1234).</p>
+      <p class="hint">Ник и игровой ID — как в профиле MLBB. Сервер можно не указывать. Пример: 123456789 (1234).</p>
       <div id="mainSlots"></div>
     </section>
 
@@ -333,7 +338,7 @@
       <div class="inputs">
         <input data-f="nick" maxlength="24" autocomplete="off" aria-label="Ник">
         <input data-f="game_id" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="Игровой ID" aria-label="Игровой ID">
-        <input data-f="server" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Сервер" aria-label="Сервер">
+        <input data-f="server" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Сервер (необяз.)" aria-label="Сервер, необязательно">
       </div>`;
     el.querySelector("b").textContent = title;
     el.querySelector("small").textContent = desc;
@@ -379,7 +384,7 @@
   });
 
   const readPlayer = (s) => Object.fromEntries([...s.querySelectorAll("input")].map((i) => [i.dataset.f, i.value.trim()]));
-  const isFilled = (p) => p.nick.length >= 2 && /^\d{5,12}$/.test(p.game_id) && /^\d{1,6}$/.test(p.server);
+  const isFilled = (p) => p.nick.length >= 2 && /^\d{5,12}$/.test(p.game_id) && /^\d{0,6}$/.test(p.server);
 
   function updateDraft() {
     LANES.forEach((lane) => {
@@ -444,7 +449,7 @@
     rows.forEach(([label, p]) => {
       const li = document.createElement("li");
       const s = document.createElement("span"); s.textContent = label;
-      const b = document.createElement("b"); b.textContent = `${p.nick} · ${p.game_id} (${p.server})`;
+      const b = document.createElement("b"); b.textContent = `${p.nick} · ${p.game_id}${p.server ? ` (${p.server})` : ""}`;
       li.append(s, b); ul.appendChild(li);
     });
   }
@@ -539,7 +544,7 @@
       const s = $("slot-" + lane.code), p = readPlayer(s);
       if (!isFilled(p)) {
         const bad = p.nick.length < 2 ? "nick" : !/^\d{5,12}$/.test(p.game_id) ? "game_id" : "server";
-        const what = { nick: "ник (от 2 символов)", game_id: "игровой ID (5–12 цифр)", server: "сервер" }[bad];
+        const what = { nick: "ник (от 2 символов)", game_id: "игровой ID (5–12 цифр)", server: "сервер цифрами" }[bad];
         return fail(`${lane.name}: укажите ${what}`, s.querySelector(`[data-f="${bad}"]`));
       }
       main.push(p);
@@ -547,7 +552,7 @@
     for (const s of subSlots.children) {
       const p = readPlayer(s);
       if (!p.nick && !p.game_id && !p.server) continue;
-      if (!isFilled(p)) return fail(`${s.querySelector("b").textContent}: заполните ник, ID и сервер или уберите слот`, s.querySelector("input"));
+      if (!isFilled(p)) return fail(`${s.querySelector("b").textContent}: заполните ник и ID или уберите слот`, s.querySelector("input"));
       subs.push(p);
     }
 

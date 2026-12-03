@@ -4,7 +4,7 @@ import re
 LANES = [("exp", "Опыт"), ("jungle", "Лес"), ("mid", "Мид"), ("gold", "Золото"), ("roam", "Роум")]
 MAX_SUBS = 2
 _GAME_ID = re.compile(r"^\d{5,12}$")
-_SERVER = re.compile(r"^\d{1,6}$")
+_SERVER = re.compile(r"^\d{0,6}$")  # сервер необязателен
 
 
 def _player(raw, label: str) -> dict:
@@ -18,7 +18,7 @@ def _player(raw, label: str) -> dict:
     if not _GAME_ID.match(game_id):
         raise ValueError(f"{label}: игровой ID — от 5 до 12 цифр")
     if not _SERVER.match(server):
-        raise ValueError(f"{label}: сервер — от 1 до 6 цифр")
+        raise ValueError(f"{label}: сервер — только цифры, до 6")
     return {"nick": nick, "game_id": game_id, "server": server}
 
 
@@ -45,4 +45,5 @@ def clean_text(value, lo: int, hi: int, label: str) -> str:
 
 
 def format_player(p: dict) -> str:
-    return f"{p['nick']} · {p['game_id']} ({p['server']})"
+    server = f" ({p['server']})" if p.get("server") else ""
+    return f"{p['nick']} · {p['game_id']}{server}"

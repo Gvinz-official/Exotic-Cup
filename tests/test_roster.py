@@ -25,7 +25,7 @@ def test_whitespace_normalised():
     {"main": [p()] * 5, "subs": [p()] * 3},
     {"main": [p(gid="12ab5")] + [p()] * 4, "subs": []},
     {"main": [p(gid="1234")] + [p()] * 4, "subs": []},
-    {"main": [p(server="")] + [p()] * 4, "subs": []},
+    {"main": [p(server="12a")] + [p()] * 4, "subs": []},
     {"main": [p(nick="A")] + [p()] * 4, "subs": []},
     {"main": [p(nick="x" * 25)] + [p()] * 4, "subs": []},
     {"main": "nope", "subs": []},
@@ -55,3 +55,9 @@ def test_clean_text_strips_unicode_whitespace_and_checks_trimmed_length():
         clean_text("  ab ", 3, 60, "Контакт")
     with pytest.raises(ValueError):
         clean_text("x" * 41, 2, 40, "Название")
+
+
+def test_server_is_optional():
+    r = validate_roster({"main": [p(server="")] + [p()] * 4, "subs": [p(server=" ")]})
+    assert r["main"][0]["server"] == "" and r["subs"][0]["server"] == ""
+    assert format_player(r["main"][0]) == "Player · 123456789"
