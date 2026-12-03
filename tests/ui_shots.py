@@ -48,6 +48,8 @@ def handler(route, request):
         return route.fulfill(json={"entries": [{"at": "03.12.2026 22:30", "actor": "boss", "action": "лимит команд", "details": "32 → 48"}]})
     if path == "/api/status":
         return route.fulfill(json=STATE["status"])
+    if path == "/api/bracket":
+        return route.fulfill(json=BRACKET)
     if path == "/api/register":
         return route.fulfill(json={"ok": True, "place": 13, "total": 13, "max_teams": 32})
     if path == "/panel-test/api/teams":
@@ -55,7 +57,13 @@ def handler(route, request):
     return route.fulfill(status=404, json={"detail": "nope"})
 
 
-STATE = {"status": {"taken": 12, "max_teams": 32, "open": True, "my_team": None},
+BRACKET = {"state": "locked", "champion": None, "rounds": [
+    {"title": "Полуфинал", "matches": [
+        {"a": {"name": "Dawn Breakers"}, "b": {"name": "Frost Wolves"}, "winner": "a", "bye": False},
+        {"a": {"name": "<b>xss</b>"}, "b": None, "winner": "a", "bye": True}]},
+    {"title": "Финал", "matches": [
+        {"a": {"name": "Dawn Breakers"}, "b": {"name": "<b>xss</b>"}, "winner": None, "bye": False}]}]}
+STATE = {"status": {"taken": 12, "max_teams": 32, "open": True, "registration_open": True, "bracket_state": "none", "my_team": None},
          "me": {"id": 1, "login": "boss", "is_owner": True, "twofa": False, "tg_chat_id": None}}
 
 with sync_playwright() as pw:
@@ -72,7 +80,10 @@ with sync_playwright() as pw:
     pg = page(**mobile)
     pg.goto("http://ec.test/")
     pg.wait_for_timeout(300)
-    pg.screenshot(path=OUT / "1-form-top.png")
+    pg.screenshot(path=OUT / "1-home.png")
+    pg.click("#startBtn")
+    pg.wait_for_timeout(200)
+    pg.screenshot(path=OUT / "1b-form-top.png")
     pg.fill("#team_name", "Dawn Breakers")
     pg.fill("#captain", "Ravil")
     pg.fill("#contact", "@ravil")
@@ -99,17 +110,21 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(900)
     pg.screenshot(path=OUT / "4-victory.png")
 
-    STATE["status"] = {"taken": 32, "max_teams": 32, "open": False, "my_team": None}
+    STATE["status"] = {"taken": 32, "max_teams": 32, "open": False, "registration_open": False, "bracket_state": "locked", "my_team": None}
     pg = page(**mobile)
     pg.goto("http://ec.test/")
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "5-closed.png")
 
-    STATE["status"] = {"taken": 5, "max_teams": 32, "open": True, "my_team": {**TEAMS[0]}}
+    STATE["status"] = {"taken": 5, "max_teams": 32, "open": False, "registration_open": False, "bracket_state": "locked", "my_team": {**TEAMS[0]}}
     pg = page(**mobile)
     pg.goto("http://ec.test/")
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "6-mine.png")
+    pg.click("#bracketBtn")
+    pg.wait_for_timeout(300)
+    assert "<b>xss</b>" in pg.inner_text("#bracket") and pg.query_selector("#bracket b") is None, "bracket xss"
+    pg.screenshot(path=OUT / "6b-bracket.png", full_page=True)
 
     pg = page(viewport={"width": 1280, "height": 800})
     pg.goto("http://ec.test/panel-test")
