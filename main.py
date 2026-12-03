@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 import db  # noqa: E402
 import keepalive  # noqa: E402
 from roster import validate_roster  # noqa: E402
-from security import LoginLimiter, check_session, make_session, verify_init_data  # noqa: E402
+from security import LoginLimiter, check_session, client_ip, make_session, verify_init_data  # noqa: E402
 from sheets import Sheets  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -39,7 +39,7 @@ SESSION_TTL = 12 * 3600
 
 sheets = Sheets(os.getenv("GOOGLE_CREDS_FILE"), os.getenv("GOOGLE_CREDS_JSON"), os.getenv("SHEET_ID"))
 limiter = LoginLimiter(max_fails=5, window=900)
-global_limiter = LoginLimiter(max_fails=50, window=900)
+global_limiter = LoginLimiter(max_fails=500, window=900)
 
 
 @asynccontextmanager
@@ -157,9 +157,8 @@ def api_register(data: Registration, bg: BackgroundTasks):
 
 # ---------- Админка ----------
 
-def client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "")
-    return fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "?")
+def request_ip(request: Request) -> str:
+    return client_ip(request.headers, request.client.host if request.client else "?")
 
 
 def is_admin(request: Request) -> bool:
@@ -189,7 +188,7 @@ def admin_page(request: Request):
 
 @app.post("/api/admin/login")
 def admin_login(data: LoginIn, request: Request):
-    ip = client_ip(request)
+    ip = request_ip(request)
     if not ADMIN_PASSWORD or len(ADMIN_PASSWORD) < 12:
         raise HTTPException(503, "Админка выключена: задайте ADMIN_PASSWORD (от 12 символов)")
     if limiter.blocked(ip) or global_limiter.blocked("*"):

@@ -80,3 +80,23 @@ def test_limiter_reset_clears():
     lim.fail("ip", now=0)
     lim.reset("ip")
     assert not lim.blocked("ip", now=1)
+
+
+from security import client_ip
+
+
+def test_client_ip_prefers_cloudflare_header():
+    h = {"true-client-ip": "9.9.9.9", "x-forwarded-for": "1.1.1.1, 2.2.2.2"}
+    assert client_ip(h, "10.0.0.1") == "9.9.9.9"
+    assert client_ip({"cf-connecting-ip": "8.8.8.8"}, "10.0.0.1") == "8.8.8.8"
+
+
+def test_client_ip_uses_rightmost_forwarded_for_not_spoofable_left():
+    assert client_ip({"x-forwarded-for": "6.6.6.6, 3.3.3.3"}, "10.0.0.1") == "3.3.3.3"
+    assert client_ip({}, "10.0.0.1") == "10.0.0.1"
+
+
+def test_non_ascii_tokens_do_not_crash():
+    assert not check_session("1.ж", "s3cret", now=0)
+    with pytest.raises(ValueError):
+        verify_init_data("auth_date=1&user=%7B%7D&hash=ж", TOKEN, now=1)

@@ -18,3 +18,94 @@ def test_team_to_row_columns():
     assert row[11] == ""
     assert row[12] == "777"
     assert row[13] == ""
+
+
+from sheets import Sheets, style_requests
+
+
+def _ranges(obj):
+    if isinstance(obj, dict):
+        if "sheetId" in obj and ("startRowIndex" in obj or "endRowIndex" in obj):
+            yield obj
+        for v in obj.values():
+            yield from _ranges(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _ranges(v)
+
+
+def test_style_ranges_stay_inside_sheet_grid():
+    reqs = style_requests(sid=0, band_ids=[7], rows=1000)
+    assert {"deleteBanding": {"bandedRangeId": 7}} in reqs
+    for r in _ranges(reqs):
+        assert r.get("endRowIndex", 0) <= 1000, r
+
+
+class FakeWs:
+    def __init__(self, rows, fail_style=False):
+        self.rows = [list(r) for r in rows]
+        self.cleared = False
+        self.id = 0
+        self.row_count = 1000
+        self.fail_style = fail_style
+        self.spreadsheet = self
+
+    def acell(self, label):
+        class C:
+            pass
+        c = C()
+        c.value = self.rows[0][0] if self.rows and self.rows[0] else None
+        return c
+
+    def clear(self):
+        self.cleared = True
+        self.rows = []
+
+    def insert_row(self, values, index=1, value_input_option=None):
+        self.rows.insert(index - 1, list(values))
+
+    def update(self, values=None, range_name=None, value_input_option=None):
+        self.rows[:len(values)] = [list(v) for v in values]
+
+    def append_row(self, values, value_input_option=None, table_range=None):
+        self.rows.append(list(values))
+
+    def fetch_sheet_metadata(self):
+        return {"sheets": []}
+
+    def batch_update(self, body):
+        if self.fail_style:
+            raise RuntimeError("grid limits")
+
+
+def _team():
+    roster = validate_roster({"main": [p(f"N{i}x") for i in range(5)], "subs": []})
+    return {"place": 1, "created": "03.12.2026 17:40", "team_name": "Alpha", "captain": "Cap",
+            "contact": "@cap", "players": roster, "tg_id": 1, "tg_username": "cap"}
+
+
+def _sheets(ws):
+    s = Sheets(None, None, None)
+    s._ws = ws
+    return s
+
+
+def test_append_keeps_foreign_sheet_data():
+    ws = FakeWs([["Дата", "Команда"], ["01.01", "Old team"]])
+    _sheets(ws).append(_team())
+    assert not ws.cleared
+    assert ws.rows[0] == HEADERS
+    assert ["01.01", "Old team"] in ws.rows
+    assert ws.rows[-1][2] == "Alpha"
+
+
+def test_append_to_empty_sheet_writes_header_then_team():
+    ws = FakeWs([])
+    _sheets(ws).append(_team())
+    assert ws.rows[0] == HEADERS and ws.rows[1][2] == "Alpha" and len(ws.rows) == 2
+
+
+def test_styling_failure_does_not_lose_the_team():
+    ws = FakeWs([], fail_style=True)
+    _sheets(ws).append(_team())
+    assert ws.rows[-1][2] == "Alpha"

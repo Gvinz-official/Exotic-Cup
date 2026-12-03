@@ -16,7 +16,7 @@ def verify_init_data(init_data: str, bot_token: str, max_age: int = 86400,
     check = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
     secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
     calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(calc, received):
+    if not hmac.compare_digest(calc.encode(), received.encode()):
         raise ValueError("Неверная подпись Telegram")
     now = time.time() if now is None else now
     try:
@@ -44,9 +44,20 @@ def check_session(token: str, secret: str, now: float | None = None) -> bool:
         exp = int(exp_s)
     except ValueError:
         return False
-    if not hmac.compare_digest(sig, _sign(secret, f"admin:{exp}")):
+    if not hmac.compare_digest(sig.encode(), _sign(secret, f"admin:{exp}").encode()):
         return False
     return (time.time() if now is None else now) <= exp
+
+
+def client_ip(headers, fallback: str) -> str:
+    """IP посетителя за Cloudflare/Render. Левую часть X-Forwarded-For подделывает клиент,
+    поэтому берём заголовок Cloudflare, а без него — правый (добавленный прокси) адрес."""
+    for name in ("true-client-ip", "cf-connecting-ip"):
+        value = (headers.get(name) or "").strip()
+        if value:
+            return value
+    fwd = [p.strip() for p in (headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+    return fwd[-1] if fwd else fallback
 
 
 class LoginLimiter:

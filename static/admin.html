@@ -195,7 +195,8 @@
   $("q").addEventListener("input", render);
 
   load();
-  setInterval(() => { if (!document.hidden && !$("confirm").open) load(); }, 30000);
+  // Редкое обновление и только в активной вкладке: иначе Neon не засыпает
+  setInterval(() => { if (document.hasFocus() && !$("confirm").open) load(); }, 180000);
 })();
 </script>
 </body>
