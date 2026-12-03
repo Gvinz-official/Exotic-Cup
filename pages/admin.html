@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Exotic Cup — панель организатора</title>
-<link rel="icon" href="/static/emblem.svg">
+<link rel="icon" href="/static/favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/theme.css">
 <style>
   .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
   header { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
-  header img { width: 48px; }
+  header img { width: 64px; }
   header h1 { font-size: 22px; }
   header p { color: var(--muted); font-size: 13px; }
   header .btn { margin-left: auto; min-height: 40px; font-size: 12px; }
@@ -63,7 +63,7 @@
 <body>
 <main class="wrap">
   <header>
-    <img src="/static/emblem.svg" alt="">
+    <img class="logo" src="/static/logo.webp" alt="">
     <div><h1 class="gold-text">Exotic Cup</h1><p>Панель организатора</p></div>
     <button class="btn ghost" id="logout" type="button">Выйти</button>
   </header>
@@ -110,6 +110,7 @@
 </dialog>
 
 <div class="toast" id="toast" role="status"></div>
+<script src="/static/snow.js" defer></script>
 
 <script>
 (() => {

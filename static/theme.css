@@ -1,4 +1,4 @@
-/* Exotic Cup — общая тема: лобби-синий, мифическое золото, руна-циан */
+/* Exotic Cup — новогодняя тема: ночное небо, лёд и золото */
 :root {
   --abyss: #081127;
   --lobby: #12285C;
@@ -7,6 +7,8 @@
   --gold-hi: #FFE3A3;
   --gold-deep: #8A5A17;
   --rune: #5FD4FF;
+  --ice: #CFE8FF;
+  --frost: #EAF6FF;
   --crimson: #E0435B;
   --text: #EEF2FF;
   --muted: #9AA8CC;
@@ -25,11 +27,10 @@ body {
   color: var(--text);
   min-height: 100vh;
   background:
-    radial-gradient(120% 60% at 50% -10%, rgba(95, 212, 255, .16), transparent 60%),
-    radial-gradient(90% 50% at 50% 110%, rgba(232, 181, 74, .10), transparent 60%),
-    repeating-linear-gradient(60deg, rgba(255,255,255,.018) 0 1px, transparent 1px 26px),
-    repeating-linear-gradient(-60deg, rgba(255,255,255,.018) 0 1px, transparent 1px 26px),
-    var(--abyss);
+    radial-gradient(90% 45% at 50% -8%, rgba(120, 200, 255, .28), transparent 65%),
+    radial-gradient(60% 35% at 15% 10%, rgba(140, 110, 255, .14), transparent 70%),
+    radial-gradient(70% 40% at 90% 105%, rgba(232, 181, 74, .10), transparent 60%),
+    linear-gradient(180deg, #0A1738 0%, #081127 55%, #060D1F 100%);
   background-attachment: fixed;
 }
 
@@ -37,7 +38,8 @@ body {
 .frame {
   position: relative;
   padding: 18px;
-  background: linear-gradient(180deg, var(--gold-hi), var(--gold) 30%, var(--gold-deep));
+  /* кромка: сверху иней, снизу золото — как в логотипе */
+  background: linear-gradient(180deg, #FFFFFF 0%, var(--ice) 22%, var(--gold) 62%, var(--gold-deep));
   clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)),
                      calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
   isolation: isolate;
@@ -47,10 +49,12 @@ body {
   position: absolute;
   inset: 1.5px;
   z-index: -1;
-  background: linear-gradient(180deg, var(--lobby) 0%, var(--lobby-2) 100%);
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(207, 232, 255, .10), transparent 55%),
+    linear-gradient(180deg, #16306C 0%, var(--lobby-2) 100%);
   clip-path: inherit;
 }
-.frame.quiet { background: linear-gradient(180deg, rgba(255,227,163,.45), rgba(138,90,23,.35)); }
+.frame.quiet { background: linear-gradient(180deg, rgba(234,246,255,.55), rgba(207,232,255,.25) 40%, rgba(138,90,23,.35)); }
 
 .gold-text {
   background: linear-gradient(180deg, #FFF4D2 0%, var(--gold-hi) 25%, var(--gold) 60%, var(--gold-deep) 100%);
@@ -113,3 +117,8 @@ input[aria-invalid="true"] { border-color: var(--crimson); box-shadow: 0 0 0 3px
 }
 
 .hidden { display: none !important; }
+
+/* Контент поверх снегопада */
+.wrap, main { position: relative; z-index: 1; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.logo { display: block; height: auto; filter: drop-shadow(0 10px 28px rgba(95, 180, 255, .35)); }

@@ -28,7 +28,7 @@ def handler(route, request):
         return route.abort()
     if path.startswith("/static/"):
         f = ROOT / path.lstrip("/")
-        ctype = {"css": "text/css", "svg": "image/svg+xml", "html": "text/html"}[f.suffix[1:]]
+        ctype = {"css": "text/css", "svg": "image/svg+xml", "html": "text/html", "webp": "image/webp", "png": "image/png", "js": "text/javascript"}[f.suffix[1:]]
         return route.fulfill(body=f.read_bytes(), content_type=ctype)
     if path == "/":
         return route.fulfill(body=(ROOT / "static/index.html").read_bytes(), content_type="text/html")
