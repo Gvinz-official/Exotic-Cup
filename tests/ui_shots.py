@@ -38,6 +38,18 @@ def handler(route, request):
         return route.fulfill(body=(ROOT / "pages/login.html").read_bytes(), content_type="text/html")
     if path == "/login/api/login":
         return route.fulfill(json={"ok": True, "need_code": True})
+    if path == "/panel-test/api/dashboard":
+        return route.fulfill(json={"taken": 13, "max_teams": 32, "registration_open": False, "bracket_state": "locked",
+                                   "by_day": [{"day": f"{d:02d}.12", "n": n} for d, n in zip(range(1, 15), [0, 1, 3, 2, 5, 4, 7, 6, 9, 8, 12, 10, 4, 2])],
+                                   "recent": [{"place": 13, "team_name": "<img src=x onerror=alert(9)>", "captain": "Cap", "created": "04.12.2026 19:42"},
+                                              {"place": 12, "team_name": "Frost Wolves", "captain": "Ravil", "created": "04.12.2026 19:37"}],
+                                   "champion": None, "round": "Полуфинал"})
+    if path == "/panel-test/api/bracket":
+        return route.fulfill(json={"state": "locked", "champion": None, "rounds": [
+            {"title": "Полуфинал", "matches": [
+                {"id": 1, "a": {"id": 10, "name": "Dawn Breakers"}, "b": {"id": 11, "name": "Frost Wolves"}, "winner": None, "bye": False},
+                {"id": 2, "a": {"id": 12, "name": "Snow Owls"}, "b": {"id": 13, "name": "Ice Kings"}, "winner": "b", "bye": False}]},
+            {"title": "Финал", "matches": [{"id": 3, "a": None, "b": {"id": 13, "name": "Ice Kings"}, "winner": None, "bye": False}]}]})
     if path == "/panel-test/api/me":
         return route.fulfill(json=STATE["me"])
     if path == "/panel-test/api/admins":
@@ -128,6 +140,13 @@ with sync_playwright() as pw:
 
     pg = page(viewport={"width": 1280, "height": 800})
     pg.goto("http://ec.test/panel-test")
+    pg.wait_for_timeout(500)
+    pg.screenshot(path=OUT / "7a-dashboard.png", full_page=True)
+    assert pg.query_selector("#recent img") is None, "dashboard xss"
+    pg.click('[data-tab="bracket"]')
+    pg.wait_for_timeout(300)
+    pg.screenshot(path=OUT / "7b-admin-bracket.png", full_page=True)
+    pg.click('[data-tab="teams"]')
     pg.wait_for_timeout(400)
     pg.screenshot(path=OUT / "7-admin.png", full_page=True)
     assert "<script>alert(1)</script>" in pg.inner_text("#rows"), "xss text not shown literally"

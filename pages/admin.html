@@ -9,17 +9,88 @@
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/theme.css">
 <style>
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
-  header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
-  header img { width: 64px; }
-  header h1 { font-size: 20px; }
-  header p { color: var(--muted); font-size: 13px; }
-  header .btn { margin-left: auto; min-height: 40px; font-size: 12px; }
+  /* Каркас по референсу: боковое меню + баннер */
+  .shell { position: relative; z-index: 1; display: grid; grid-template-columns: 232px 1fr; gap: 18px;
+           max-width: 1320px; margin: 0 auto; padding: 18px; min-height: 100vh; }
+  .side { position: sticky; top: 18px; align-self: start; display: flex; flex-direction: column; gap: 6px;
+          padding: 18px 14px; border-radius: 14px; min-height: calc(100vh - 36px);
+          background: linear-gradient(180deg, rgba(14,30,72,.92), rgba(6,13,31,.95));
+          border: 1px solid rgba(232,181,74,.45); box-shadow: 0 0 24px rgba(62,139,255,.18), inset 0 0 30px rgba(62,139,255,.08); }
+  .side .logo { width: 150px; margin: -6px auto 10px; }
+  .tab { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer;
+         background: none; border: 1px solid transparent; color: var(--ice); font: 700 15px var(--body);
+         padding: 12px 14px; border-radius: 10px; }
+  .tab svg { width: 20px; height: 20px; fill: currentColor; opacity: .9; flex: none; }
+  .tab:hover { background: rgba(62,139,255,.10); }
+  .tab[aria-selected="true"] { color: #fff; background: linear-gradient(90deg, rgba(46,110,240,.85), rgba(30,70,170,.55));
+                               border-color: rgba(120,180,255,.6); box-shadow: 0 0 16px rgba(62,139,255,.45); }
+  .side .spacer { flex: 1; }
+  .side .sign { text-align: center; color: var(--gold-hi); font: 800 14px var(--display); margin-top: 10px; }
+  .side .sign em { display: block; font: italic 600 14px Georgia, serif; color: var(--gold); }
 
-  .tabs { display: flex; gap: 6px; margin-bottom: 16px; overflow-x: auto; }
-  .tab { background: rgba(18,40,92,.6); border: 1px solid rgba(207,232,255,.18); color: var(--muted);
-         font: 700 14px var(--body); padding: 10px 16px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
-  .tab[aria-selected="true"] { color: var(--abyss); background: linear-gradient(180deg, var(--gold-hi), var(--gold)); border-color: transparent; }
+  .main { min-width: 0; }
+  .banner { position: relative; overflow: hidden; border-radius: 14px; padding: 26px 26px 22px; margin-bottom: 18px; min-height: 170px;
+            background: radial-gradient(80% 140% at 85% 0%, rgba(62,139,255,.35), transparent 60%), linear-gradient(180deg, #0F2459, #0A1638);
+            border: 1px solid rgba(232,181,74,.45); }
+  .banner img.hero { position: absolute; right: -30px; top: -14px; height: 300px; width: auto; opacity: .95;
+                     -webkit-mask: linear-gradient(90deg, transparent, #000 35%); mask: linear-gradient(90deg, transparent, #000 35%); }
+  .banner h1 { position: relative; font: 900 clamp(22px, 3vw, 30px)/1.1 var(--display); }
+  .banner p { position: relative; color: var(--ice); margin-top: 6px; font-weight: 600; }
+  .chip { position: absolute; left: 26px; bottom: 16px; z-index: 2; display: flex; align-items: center; gap: 10px;
+          padding: 8px 12px; border-radius: 12px; background: rgba(6,13,31,.75); border: 1px solid rgba(232,181,74,.5); }
+  .chip b { font-size: 14px; } .chip small { display: block; color: #6EE7A8; font-size: 12px; }
+  .chip .crown-ic { width: 26px; height: 16px; background: linear-gradient(180deg, var(--gold-hi), var(--gold-deep));
+                    clip-path: polygon(0 100%, 6% 25%, 28% 60%, 50% 0, 72% 60%, 94% 25%, 100% 100%); }
+  .chip button { background: none; border: 0; color: var(--ice); font: 700 12px var(--body); cursor: pointer; padding: 4px 6px; }
+
+  /* Карточки главной */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+  .stat { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center; padding: 16px; }
+  .stat .ic { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 12px;
+              background: radial-gradient(circle at 35% 30%, rgba(95,180,255,.45), rgba(20,50,120,.6)); }
+  .stat .ic svg { width: 28px; height: 28px; fill: #9CD3FF; }
+  .stat .ic.gold { background: radial-gradient(circle at 35% 30%, rgba(255,227,163,.55), rgba(120,80,20,.6)); }
+  .stat .ic.gold svg { fill: var(--gold-hi); }
+  .stat b { display: block; font: 900 24px/1.1 var(--display); }
+  .stat span { color: var(--muted); font-size: 13px; }
+  .stat .mini-btn { margin-top: 6px; }
+  .row2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .chart svg { width: 100%; height: 220px; display: block; }
+  .ring { display: grid; justify-items: center; text-align: center; gap: 10px; }
+  .ring svg { width: 170px; height: 170px; }
+  .ring b { font: 800 18px var(--display); }
+  .recent li { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 10px 0;
+               border-bottom: 1px solid rgba(154,168,204,.12); list-style: none; }
+  .recent .av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 800 14px var(--display);
+                background: radial-gradient(circle at 35% 30%, #5DB8FF, #1F4FA8); }
+  .recent small { color: var(--muted); }
+  .quick { display: grid; gap: 10px; }
+  .quick button, .quick a { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 46px; text-decoration: none;
+                            background: linear-gradient(180deg, #2A57C8, #1A3A8F); border: 1px solid rgba(120,180,255,.55); border-radius: 10px;
+                            color: #fff; font: 700 14px var(--body); cursor: pointer; }
+  .quick button:hover, .quick a:hover { filter: brightness(1.12); }
+  .badge-state { display: inline-block; font: 700 12px var(--body); padding: 3px 10px; border-radius: 10px; }
+  .st-none { background: rgba(154,168,204,.18); color: var(--ice); }
+  .st-draft { background: rgba(95,212,255,.18); color: #9CE6FF; }
+  .st-locked { background: rgba(232,181,74,.2); color: var(--gold-hi); }
+
+  /* Сетка в админке */
+  .btools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .btools .btn { min-height: 44px; font-size: 12px; }
+  .bracket { display: flex; gap: 22px; overflow-x: auto; padding: 8px 2px 10px; }
+  .round { flex: 0 0 240px; display: flex; flex-direction: column; }
+  .round h3 { font: 800 13px var(--display); color: var(--gold-hi); margin-bottom: 10px; }
+  .round .cells { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 12px; }
+  .match { border-radius: 8px; overflow: hidden; border: 1px solid rgba(120,180,255,.35); background: rgba(8,17,39,.88); }
+  .mside { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; min-height: 40px; font-size: 14px; font-weight: 600; }
+  .mside + .mside { border-top: 1px solid rgba(120,180,255,.18); }
+  .mside.tbd { color: #5F6E93; font-weight: 500; }
+  .mside.win { color: var(--gold-hi); background: linear-gradient(90deg, rgba(232,181,74,.18), transparent); }
+  .mside.lose { color: #7E8BB0; text-decoration: line-through; }
+  .match .foot { display: flex; justify-content: flex-end; padding: 4px 8px 6px; }
+  .win-btn { background: none; border: 1px solid rgba(232,181,74,.55); color: var(--gold-hi); border-radius: 6px; padding: 4px 8px;
+             font: 700 11px var(--body); cursor: pointer; white-space: nowrap; }
+  .champ { display: flex; align-items: center; gap: 12px; margin: 6px 0 12px; font: 900 20px var(--display); }
 
   .grid2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-bottom: 16px; }
   .count b { font: 900 44px/1 var(--display); }
@@ -66,7 +137,21 @@
   dialog p { color: var(--muted); margin-bottom: 20px; }
   dialog .row { display: flex; gap: 10px; justify-content: flex-end; }
 
+  @media (max-width: 1000px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .row2 { grid-template-columns: 1fr; }
+  }
   @media (max-width: 760px) {
+    .shell { grid-template-columns: 1fr; padding: 10px; gap: 12px; }
+    .side { position: static; min-height: 0; flex-direction: row; overflow-x: auto; padding: 8px; gap: 4px; }
+    .side .logo, .side .spacer, .side .sign { display: none; }
+    .tab { width: auto; white-space: nowrap; padding: 10px 12px; font-size: 14px; }
+    .banner { padding: 18px 16px; min-height: 0; }
+    .banner img.hero { height: 130px; right: -60px; opacity: .55; }
+    .chip { position: static; margin-bottom: 10px; width: max-content; }
+    .stats { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stat { grid-template-columns: 1fr; padding: 12px; }
+    .stat .ic { width: 40px; height: 40px; }
     .grid2 { grid-template-columns: 1fr; }
     #teamsTable thead, #adminsTable thead { display: none; }
     #teamsTable tr { display: grid; grid-template-columns: 44px 1fr; gap: 4px 10px; padding: 14px 0;
@@ -78,22 +163,69 @@
 </style>
 </head>
 <body>
-<main class="wrap">
-  <header>
-    <img class="logo" src="/static/logo.webp" alt="">
-    <div><h1 class="gold-text">Exotic Cup</h1><p id="who">Панель организатора</p></div>
-    <button class="btn ghost" id="logout" type="button">Выйти</button>
+<div class="shell">
+  <aside class="side" role="tablist" aria-label="Разделы">
+    <img class="logo" src="/static/logo.webp" alt="Exotic Cup">
+    <button class="tab" role="tab" data-tab="home" aria-selected="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 11h3v9h5v-6h4v6h5v-9h3z"/></svg>Главная</button>
+    <button class="tab" role="tab" data-tab="teams" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8 13c-3.3 0-7 1.7-7 4v3h14v-3c0-2.3-3.7-4-7-4Zm8 0c-.6 0-1.3.1-2 .2 1.2.9 2 2.1 2 3.8v3h7v-3c0-2.3-3.7-4-7-4Z"/></svg>Команды</button>
+    <button class="tab" role="tab" data-tab="bracket" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6v4H3zm0 12h6v4H3zm12-6h6v4h-6zM9 6h3v12H9v-2h1V8H9zm3 5h3v2h-3z"/></svg>Сетка</button>
+    <button class="tab hidden" role="tab" data-tab="admins" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5l-9-4Zm0 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm0 13.5c-2.3-.8-4.3-2.6-5.4-4.8.9-1.4 3.2-2.2 5.4-2.2s4.5.8 5.4 2.2c-1.1 2.2-3.1 4-5.4 4.8Z"/></svg>Админы</button>
+    <button class="tab hidden" role="tab" data-tab="audit" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6V2Zm8 1.5V8h4.5L14 3.5ZM8 12h10v2H8zm0 4h10v2H8zm0-8h5v2H8z"/></svg>Журнал</button>
+    <button class="tab" role="tab" data-tab="profile" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 5.5V22h18v-2.5c0-3-4-5.5-9-5.5Z"/></svg>Профиль</button>
+    <button class="tab" type="button" id="logout"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H4v18h6v-2H6V5h4V3Zm5 4-1.4 1.4 2.6 2.6H9v2h7.2l-2.6 2.6L15 17l5-5-5-5Z"/></svg>Выйти</button>
+    <div class="spacer"></div>
+    <p class="sign">Exotic Cup<em>Christmas Edition</em></p>
+  </aside>
+
+<main class="main">
+  <header class="banner">
+    <img class="hero" src="/static/hero.webp" alt="">
+    <div class="chip"><span class="crown-ic" aria-hidden="true"></span><div><b id="who">—</b><small id="whoRole">в сети</small></div></div>
+    <h1 class="gold-text">Панель администратора</h1>
+    <p>Регистрация, сетка и команда организаторов турнира</p>
   </header>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab" role="tab" data-tab="teams" aria-selected="true">Команды</button>
-    <button class="tab" role="tab" data-tab="profile" aria-selected="false">Профиль</button>
-    <button class="tab hidden" role="tab" data-tab="admins" aria-selected="false">Админы</button>
-    <button class="tab hidden" role="tab" data-tab="audit" aria-selected="false">Журнал</button>
-  </nav>
+  <!-- Главная -->
+  <div id="tab-home">
+    <div class="stats">
+      <section class="frame stat"><span class="ic"><svg viewBox="0 0 24 24"><path d="M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8 13c-3.3 0-7 1.7-7 4v3h14v-3c0-2.3-3.7-4-7-4Zm8 0c-.6 0-1.3.1-2 .2 1.2.9 2 2.1 2 3.8v3h7v-3c0-2.3-3.7-4-7-4Z"/></svg></span><div><b id="dTeams">—</b><span>Команд из лимита</span></div></section>
+      <section class="frame stat"><span class="ic gold"><svg viewBox="0 0 24 24"><path d="M7 4V2h10v2h4v4a5 5 0 0 1-4.6 5A6 6 0 0 1 13 16v3h4v3H7v-3h4v-3a6 6 0 0 1-3.4-3A5 5 0 0 1 3 8V4h4Zm0 2H5v2a3 3 0 0 0 2 2.8V6Zm12 0h-2v4.8A3 3 0 0 0 19 8V6Z"/></svg></span><div><b id="dReg">—</b><span>Регистрация</span><br><button class="mini-btn" id="regToggle" type="button">—</button></div></section>
+      <section class="frame stat"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 4h6v4H3zm0 12h6v4H3zm12-6h6v4h-6zM9 6h3v12H9v-2h1V8H9zm3 5h3v2h-3z"/></svg></span><div><b id="dBracket">—</b><span>Сетка</span></div></section>
+      <section class="frame stat"><span class="ic gold"><svg viewBox="0 0 24 24"><path d="M3 18h18v3H3zM3 7l5 4 4-7 4 7 5-4-2 10H5z"/></svg></span><div><b id="dChamp">—</b><span id="dChampLabel">Текущий раунд</span></div></section>
+    </div>
+    <div class="row2">
+      <section class="frame chart"><h2 class="gold-text">Регистрации за 14 дней</h2><div id="chart"></div></section>
+      <section class="frame ring"><h2 class="gold-text">Заполненность</h2><div id="ring"></div><b id="ringText">—</b><span class="note" id="ringNote" style="margin:0"></span></section>
+    </div>
+    <div class="row2">
+      <section class="frame"><h2 class="gold-text">Последние заявки</h2><ul class="recent" id="recent"></ul></section>
+      <section class="frame"><h2 class="gold-text">Быстрые действия</h2>
+        <div class="quick">
+          <button type="button" id="qReg">—</button>
+          <button type="button" data-go="bracket">Открыть сетку</button>
+          <a id="qCsv">Скачать CSV</a>
+          <button type="button" data-go="audit" class="owner-only hidden">Журнал действий</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Сетка -->
+  <div id="tab-bracket" class="hidden">
+    <section class="frame">
+      <div class="btools">
+        <span class="badge-state" id="bState">—</span>
+        <button class="btn ghost" type="button" id="bBuild">Собрать сетку</button>
+        <button class="btn" type="button" id="bLock">Закрепить сетку</button>
+      </div>
+      <p class="note" id="bHint" style="margin:0 0 10px"></p>
+      <div class="champ hidden" id="bChamp"><span class="crown-ic" style="width:34px;height:20px;background:linear-gradient(180deg,var(--gold-hi),var(--gold-deep));clip-path:polygon(0 100%,6% 25%,28% 60%,50% 0,72% 60%,94% 25%,100% 100%)"></span><span class="gold-text" id="bChampName"></span></div>
+      <div class="bracket" id="bracket"></div>
+    </section>
+  </div>
 
   <!-- Команды -->
-  <div id="tab-teams">
+  <div id="tab-teams" class="hidden">
     <div class="grid2">
       <section class="frame count">
         <b class="gold-text" id="count">—</b>
@@ -188,6 +320,7 @@
     </section>
   </div>
 </main>
+</div>
 
 <dialog id="confirm">
   <div class="frame">
@@ -195,7 +328,7 @@
     <p id="confirmText"></p>
     <div class="row">
       <button class="btn ghost" type="button" id="cancelBtn">Отмена</button>
-      <button class="btn danger" type="button" id="okBtn">Удалить</button>
+      <button class="btn" type="button" id="okBtn">Подтвердить</button>
     </div>
   </div>
 </dialog>
@@ -240,22 +373,26 @@
   }
 
   // ---------- вкладки ----------
-  const TABS = ["teams", "profile", "admins", "audit"];
+  const TABS = ["home", "teams", "bracket", "profile", "admins", "audit"];
   function openTab(name) {
     TABS.forEach((t) => {
       $("tab-" + t).classList.toggle("hidden", t !== name);
       document.querySelector(`[data-tab="${t}"]`).setAttribute("aria-selected", String(t === name));
     });
+    if (name === "home") loadDashboard();
+    if (name === "bracket") loadBracket();
     if (name === "teams") loadTeams();
     if (name === "admins") loadAdmins();
     if (name === "audit") loadAudit();
   }
-  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
+  document.querySelectorAll(".tab[data-tab]").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
+  document.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.go)));
 
   // ---------- профиль ----------
   function renderProfile() {
-    $("who").textContent = me.is_owner ? `${me.login} · главный администратор` : me.login;
-    document.querySelectorAll('[data-tab="admins"],[data-tab="audit"]').forEach((b) => b.classList.toggle("hidden", !me.is_owner));
+    $("who").textContent = me.login;
+    $("whoRole").textContent = me.is_owner ? "главный администратор" : "администратор";
+    document.querySelectorAll('[data-tab="admins"],[data-tab="audit"],.owner-only').forEach((b) => b.classList.toggle("hidden", !me.is_owner));
     $("tfaOff").classList.toggle("hidden", me.twofa);
     $("tfaOn").classList.toggle("hidden", !me.twofa);
     $("tfaOnText").textContent = `Включён. Коды приходят в чат ${me.tg_chat_id}.`;
@@ -332,6 +469,142 @@
     try { await send("/resync", "POST"); toast("Google Таблица пересобрана", true); } catch (e) { toast(e.message); }
   });
   $("csv").href = BASE + "/api/export.csv";
+  $("qCsv").href = BASE + "/api/export.csv";
+
+  // ---------- главная ----------
+  const STATE_RU = { none: "не собрана", draft: "черновик", locked: "закреплена" };
+  let dash = null;
+  const svgNS = "http://www.w3.org/2000/svg";
+  const sv = (tag, attrs) => { const e = document.createElementNS(svgNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+  function drawChart(rows) {
+    const W = 640, H = 220, P = 30, box = $("chart"); box.replaceChildren();
+    const max = Math.max(1, ...rows.map((r) => r.n));
+    const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Регистрации по дням" });
+    const defs = sv("defs", {}); const g = sv("linearGradient", { id: "fill", x1: 0, y1: 0, x2: 0, y2: 1 });
+    g.append(sv("stop", { offset: 0, "stop-color": "#3E8BFF", "stop-opacity": .55 }), sv("stop", { offset: 1, "stop-color": "#3E8BFF", "stop-opacity": 0 }));
+    defs.append(g); svg.append(defs);
+    const x = (i) => P + (i * (W - 2 * P)) / Math.max(rows.length - 1, 1);
+    const y = (n) => H - P - (n / max) * (H - 2 * P);
+    for (let k = 0; k <= 4; k++) {
+      const yy = P + (k * (H - 2 * P)) / 4;
+      svg.append(sv("line", { x1: P, x2: W - P, y1: yy, y2: yy, stroke: "rgba(207,232,255,.10)" }));
+    }
+    const pts = rows.map((r, i) => `${x(i)},${y(r.n)}`).join(" ");
+    svg.append(sv("polygon", { points: `${x(0)},${H - P} ${pts} ${x(rows.length - 1)},${H - P}`, fill: "url(#fill)" }));
+    svg.append(sv("polyline", { points: pts, fill: "none", stroke: "#6FB2FF", "stroke-width": 3, "stroke-linejoin": "round" }));
+    rows.forEach((r, i) => {
+      svg.append(sv("circle", { cx: x(i), cy: y(r.n), r: 4, fill: "#CFE8FF" }));
+      if (i % 2 === 0 || i === rows.length - 1) { const t = sv("text", { x: x(i), y: H - 8, "text-anchor": "middle", fill: "#9AA8CC", "font-size": 12 }); t.textContent = r.day; svg.append(t); }
+    });
+    const peak = sv("text", { x: P, y: 16, fill: "#9AA8CC", "font-size": 12 }); peak.textContent = `максимум за день: ${max}`; svg.append(peak);
+    box.append(svg);
+  }
+  function drawRing(taken, max) {
+    const box = $("ring"); box.replaceChildren();
+    const pct = Math.min(1, taken / Math.max(max, 1)), R = 70, C = 2 * Math.PI * R;
+    const svg = sv("svg", { viewBox: "0 0 170 170", role: "img", "aria-label": `Занято ${Math.round(pct * 100)}%` });
+    svg.append(sv("circle", { cx: 85, cy: 85, r: R, fill: "none", stroke: "rgba(207,232,255,.12)", "stroke-width": 14 }));
+    svg.append(sv("circle", { cx: 85, cy: 85, r: R, fill: "none", stroke: pct >= 1 ? "#E8B54A" : "#3E8BFF", "stroke-width": 14,
+      "stroke-linecap": "round", "stroke-dasharray": `${C * pct} ${C}`, transform: "rotate(-90 85 85)" }));
+    const t = sv("text", { x: 85, y: 92, "text-anchor": "middle", fill: "#fff", "font-size": 26, "font-weight": 800 }); t.textContent = `${Math.round(pct * 100)}%`;
+    svg.append(t); box.append(svg);
+  }
+  function regLabel() { return dash && dash.registration_open ? "Закрыть регистрацию" : "Открыть регистрацию"; }
+  async function loadDashboard() {
+    try {
+      dash = await api("/dashboard");
+      $("dTeams").textContent = `${dash.taken} / ${dash.max_teams}`;
+      $("dReg").textContent = dash.registration_open ? "открыта" : "закрыта";
+      $("regToggle").textContent = regLabel(); $("qReg").textContent = regLabel();
+      const locked = dash.bracket_state === "locked";
+      $("regToggle").classList.toggle("hidden", locked);
+      $("qReg").classList.toggle("hidden", locked);
+      $("dBracket").textContent = STATE_RU[dash.bracket_state];
+      $("dChamp").textContent = dash.champion || dash.round || "—";
+      $("dChampLabel").textContent = dash.champion ? "Чемпион" : "Текущий раунд";
+      drawChart(dash.by_day); drawRing(dash.taken, dash.max_teams);
+      $("ringText").textContent = `${dash.taken} из ${dash.max_teams}`;
+      $("ringNote").textContent = dash.registration_open ? "Заявки принимаются" : "Приём заявок закрыт";
+      const ul = $("recent"); ul.replaceChildren();
+      if (!dash.recent.length) ul.append(el("li", "note", "Заявок пока нет"));
+      for (const t of dash.recent) {
+        const li = el("li"); const av = el("span", "av", (t.team_name || "?").trim().charAt(0).toUpperCase());
+        const mid = el("div"); mid.append(el("b", null, t.team_name), el("small", null, ` · ${t.captain}`));
+        li.append(av, mid, el("small", null, t.created)); ul.append(li);
+      }
+    } catch (e) { toast(e.message); }
+  }
+  function toggleRegistration() {
+    if (!dash) return;
+    const open = !dash.registration_open;
+    const text = open
+      ? (dash.bracket_state === "draft" ? "Черновик сетки будет удалён, капитаны снова смогут подавать заявки." : "Капитаны снова смогут подавать заявки.")
+      : "Новые заявки перестанут приниматься. После этого можно собрать сетку.";
+    ask(open ? "Открыть регистрацию?" : "Закрыть регистрацию?", text, open ? "Открыть" : "Закрыть", async () => {
+      try { await send("/registration", "POST", { open }); toast(open ? "Регистрация открыта" : "Регистрация закрыта", true); loadDashboard(); }
+      catch (e) { toast(e.message); }
+    });
+  }
+  $("regToggle").addEventListener("click", toggleRegistration);
+  $("qReg").addEventListener("click", toggleRegistration);
+
+  // ---------- сетка ----------
+  function renderBracket(b) {
+    $("bState").textContent = "Сетка: " + STATE_RU[b.state];
+    $("bState").className = "badge-state st-" + b.state;
+    $("bBuild").textContent = b.state === "draft" ? "Перемешать" : "Собрать сетку";
+    $("bBuild").classList.toggle("hidden", b.state === "locked");
+    $("bLock").classList.toggle("hidden", b.state !== "draft");
+    $("bHint").textContent = { none: "Сначала закройте регистрацию на главной, затем соберите сетку: пары и пропуски распределятся случайно.",
+      draft: "Это черновик: перемешивайте сколько нужно. После закрепления порядок пар изменить будет нельзя.",
+      locked: "Отмечайте победителей: команда сразу переходит в следующий матч. Ошибку можно отменить, пока следующий матч не сыгран." }[b.state];
+    $("bChamp").classList.toggle("hidden", !b.champion); $("bChampName").textContent = b.champion ? "Чемпион: " + b.champion : "";
+    const box = $("bracket"); box.replaceChildren();
+    for (const rd of b.rounds) {
+      const col = el("div", "round"), cells = el("div", "cells");
+      col.append(el("h3", null, rd.title));
+      for (const m of rd.matches) {
+        const card = el("div", "match");
+        for (const key of ["a", "b"]) {
+          const t = m[key], row = el("div", "mside");
+          if (!t) { row.classList.add("tbd"); row.append(el("span", null, m.bye ? "пропуск" : "ожидается")); }
+          else {
+            row.append(el("span", null, t.name));
+            if (m.winner) row.classList.add(m.winner === key ? "win" : "lose");
+            else if (b.state === "locked" && m.a && m.b) {
+              const w = el("button", "win-btn", "Победа"); w.type = "button";
+              w.addEventListener("click", () => ask("Отметить победителя?", `${t.name} проходит дальше.`, "Подтвердить", async () => {
+                try { renderBracket(await send(`/matches/${m.id}/win`, "POST", { team_id: t.id })); toast("Результат сохранён", true); }
+                catch (e) { toast(e.message); }
+              }));
+              row.append(w);
+            }
+          }
+          card.append(row);
+        }
+        if (b.state === "locked" && m.winner && !m.bye) {
+          const foot = el("div", "foot"), u = btn("Отменить результат", "", async () => {
+            try { renderBracket(await send(`/matches/${m.id}/undo`, "POST")); toast("Результат отменён", true); }
+            catch (e) { toast(e.message); }
+          });
+          foot.append(u); card.append(foot);
+        }
+        cells.append(card);
+      }
+      col.append(cells); box.append(col);
+    }
+    if (!b.rounds.length) box.append(el("p", "note", "Сетки пока нет."));
+  }
+  async function loadBracket() { try { renderBracket(await api("/bracket")); } catch (e) { toast(e.message); } }
+  $("bBuild").addEventListener("click", async () => {
+    try { renderBracket(await send("/bracket/build", "POST")); toast("Сетка перемешана", true); } catch (e) { toast(e.message); }
+  });
+  $("bLock").addEventListener("click", () => ask("Закрепить сетку?",
+    "После закрепления перемешать сетку, удалить команды или снова открыть регистрацию будет нельзя. Игроки увидят сетку в боте.",
+    "Закрепить", async () => {
+      try { renderBracket(await send("/bracket/lock", "POST")); toast("Сетка закреплена", true); } catch (e) { toast(e.message); }
+    }));
   $("q").addEventListener("input", renderTeams);
 
   // ---------- админы ----------
@@ -404,8 +677,12 @@
 
   $("logout").addEventListener("click", async () => { try { await send("/logout", "POST"); } finally { location.reload(); } });
 
-  loadMe().then(loadTeams).catch((e) => toast(e.message));
-  setInterval(() => { if (document.hasFocus() && !$("confirm").open && !$("tab-teams").classList.contains("hidden")) loadTeams(); }, 180000);
+  loadMe().then(() => openTab("home")).catch((e) => toast(e.message));
+  setInterval(() => {
+    if (!document.hasFocus() || $("confirm").open) return;
+    if (!$("tab-teams").classList.contains("hidden")) loadTeams();
+    if (!$("tab-home").classList.contains("hidden")) loadDashboard();
+  }, 180000);
 })();
 </script>
 </body>
