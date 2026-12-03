@@ -1,0 +1,115 @@
+/* Exotic Cup — общая тема: лобби-синий, мифическое золото, руна-циан */
+:root {
+  --abyss: #081127;
+  --lobby: #12285C;
+  --lobby-2: #0D1C42;
+  --gold: #E8B54A;
+  --gold-hi: #FFE3A3;
+  --gold-deep: #8A5A17;
+  --rune: #5FD4FF;
+  --crimson: #E0435B;
+  --text: #EEF2FF;
+  --muted: #9AA8CC;
+  --cut: 12px;
+  --display: "Unbounded", "Arial Black", sans-serif;
+  --body: "Manrope", system-ui, -apple-system, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+html { background: var(--abyss); }
+body {
+  font-family: var(--body);
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text);
+  min-height: 100vh;
+  background:
+    radial-gradient(120% 60% at 50% -10%, rgba(95, 212, 255, .16), transparent 60%),
+    radial-gradient(90% 50% at 50% 110%, rgba(232, 181, 74, .10), transparent 60%),
+    repeating-linear-gradient(60deg, rgba(255,255,255,.018) 0 1px, transparent 1px 26px),
+    repeating-linear-gradient(-60deg, rgba(255,255,255,.018) 0 1px, transparent 1px 26px),
+    var(--abyss);
+  background-attachment: fixed;
+}
+
+/* Рамка со срезанными углами и золотой кромкой */
+.frame {
+  position: relative;
+  padding: 18px;
+  background: linear-gradient(180deg, var(--gold-hi), var(--gold) 30%, var(--gold-deep));
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)),
+                     calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+  isolation: isolate;
+}
+.frame::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  z-index: -1;
+  background: linear-gradient(180deg, var(--lobby) 0%, var(--lobby-2) 100%);
+  clip-path: inherit;
+}
+.frame.quiet { background: linear-gradient(180deg, rgba(255,227,163,.45), rgba(138,90,23,.35)); }
+
+.gold-text {
+  background: linear-gradient(180deg, #FFF4D2 0%, var(--gold-hi) 25%, var(--gold) 60%, var(--gold-deep) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+h1, h2, .display { font-family: var(--display); font-weight: 800; letter-spacing: .01em; }
+
+label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+
+input {
+  width: 100%;
+  font: 500 15px/1.2 var(--body);
+  color: var(--text);
+  background: rgba(4, 10, 26, .7);
+  border: 1px solid rgba(154, 168, 204, .28);
+  border-radius: 4px;
+  padding: 12px 12px;
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+input::placeholder { color: #5F6E93; }
+input:focus { border-color: var(--rune); box-shadow: 0 0 0 3px rgba(95, 212, 255, .18); }
+input[aria-invalid="true"] { border-color: var(--crimson); box-shadow: 0 0 0 3px rgba(224, 67, 91, .18); }
+
+.btn {
+  --c1: var(--gold-hi); --c2: var(--gold); --c3: var(--gold-deep);
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 48px; padding: 0 22px;
+  font: 800 14px/1 var(--display);
+  color: #2A1A02;
+  border: 0; cursor: pointer;
+  background: linear-gradient(180deg, var(--c1), var(--c2) 45%, var(--c3));
+  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
+  transition: filter .15s, transform .1s;
+}
+.btn:hover { filter: brightness(1.08); }
+.btn:active { transform: scale(.98); }
+.btn:disabled { filter: grayscale(.7) brightness(.7); cursor: not-allowed; }
+.btn.ghost { --c1: #2B4C98; --c2: #1D3878; --c3: #13285C; color: var(--text); }
+.btn.danger { --c1: #FF8A9B; --c2: var(--crimson); --c3: #7A1424; color: #fff; }
+.btn:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--rune); outline-offset: 3px; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 140%);
+  max-width: calc(100% - 32px);
+  padding: 12px 18px; border-radius: 4px;
+  background: #1A0B12; border: 1px solid var(--crimson); color: #FFD5DC;
+  font-weight: 600; font-size: 14px; z-index: 50;
+  visibility: hidden;
+  transition: transform .25s ease, visibility .25s;
+}
+.toast.ok { background: #0B1A14; border-color: #3DDC97; color: #CFFBE6; }
+.toast.show { transform: translate(-50%, 0); visibility: visible; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+.hidden { display: none !important; }

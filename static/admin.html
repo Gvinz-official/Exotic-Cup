@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Exotic Cup — панель организатора</title>
+<link rel="icon" href="/static/emblem.svg">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/theme.css">
+<style>
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+  header img { width: 48px; }
+  header h1 { font-size: 22px; }
+  header p { color: var(--muted); font-size: 13px; }
+  header .btn { margin-left: auto; min-height: 40px; font-size: 12px; }
+
+  .top { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .count b { font: 900 44px/1 var(--display); }
+  .count span { color: var(--muted); display: block; margin-top: 6px; }
+  .limit form { display: flex; gap: 10px; align-items: end; }
+  .limit input { width: 110px; font: 800 18px var(--display); text-align: center; }
+  .limit .btn { min-height: 46px; }
+  .limit p { color: var(--muted); font-size: 13px; margin-top: 10px; }
+
+  .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+  .tools input { flex: 1 1 240px; }
+  .tools .btn { min-height: 44px; font-size: 12px; text-decoration: none; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--gold-hi); font: 700 12px var(--body); padding: 10px 10px;
+       border-bottom: 1px solid rgba(232,181,74,.4); white-space: nowrap; }
+  td { padding: 12px 10px; border-bottom: 1px solid rgba(154,168,204,.12); vertical-align: top; }
+  td.n { font: 800 16px var(--display); color: var(--gold); width: 44px; }
+  td .name { font-weight: 800; }
+  td small { color: var(--muted); display: block; margin-top: 2px; }
+  .roster { display: grid; gap: 2px; font-size: 13px; }
+  .roster span { color: var(--muted); display: inline-block; min-width: 58px; }
+  .del { background: none; border: 1px solid rgba(224,67,91,.5); color: #FF9AAA; border-radius: 4px;
+         padding: 8px 12px; font: 700 13px var(--body); cursor: pointer; }
+  .del:hover { background: rgba(224,67,91,.12); }
+  .empty { text-align: center; color: var(--muted); padding: 36px 10px; }
+
+  dialog { margin: auto; border: 0; background: transparent; color: var(--text); width: min(420px, calc(100% - 32px)); }
+  dialog::backdrop { background: rgba(4,8,20,.8); }
+  dialog .frame { padding: 24px; }
+  dialog h2 { font-size: 18px; margin-bottom: 8px; }
+  dialog p { color: var(--muted); margin-bottom: 20px; }
+  dialog .row { display: flex; gap: 10px; justify-content: flex-end; }
+
+  @media (max-width: 760px) {
+    .top { grid-template-columns: 1fr; }
+    thead { display: none; }
+    tr { display: grid; grid-template-columns: 44px 1fr; gap: 4px 10px; padding: 14px 0;
+         border-bottom: 1px solid rgba(154,168,204,.12); }
+    td { border: 0; padding: 0; }
+    td.n { grid-row: span 3; }
+    td.act { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <img src="/static/emblem.svg" alt="">
+    <div><h1 class="gold-text">Exotic Cup</h1><p>Панель организатора</p></div>
+    <button class="btn ghost" id="logout" type="button">Выйти</button>
+  </header>
+
+  <div class="top">
+    <section class="frame count">
+      <b class="gold-text" id="count">—</b>
+      <span id="countHint">команд зарегистрировано</span>
+    </section>
+    <section class="frame limit">
+      <form id="limitForm">
+        <div>
+          <label for="limit">Лимит команд</label>
+          <input id="limit" type="number" min="1" max="1000" required>
+        </div>
+        <button class="btn" type="submit">Сохранить лимит</button>
+      </form>
+      <p id="limitHint">Если лимит меньше числа команд, никто не удаляется — просто закрывается приём новых заявок.</p>
+    </section>
+  </div>
+
+  <section class="frame">
+    <div class="tools">
+      <input id="q" type="search" placeholder="Поиск по команде, капитану, нику или ID" aria-label="Поиск">
+      <a class="btn ghost" href="/api/admin/export.csv">Скачать CSV</a>
+      <button class="btn ghost" id="resync" type="button">Пересобрать Google Таблицу</button>
+    </div>
+    <table>
+      <thead><tr><th>№</th><th>Команда</th><th>Состав</th><th>Telegram</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+</main>
+
+<dialog id="confirm">
+  <div class="frame">
+    <h2 class="gold-text">Удалить команду?</h2>
+    <p id="confirmText"></p>
+    <div class="row">
+      <button class="btn ghost" type="button" id="cancelDel">Отмена</button>
+      <button class="btn danger" type="button" id="okDel">Удалить</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+  const LANES = ["Опыт", "Лес", "Мид", "Золото", "Роум"];
+  const $ = (id) => document.getElementById(id);
+  let teams = [], toDelete = null, toastTimer;
+
+  function toast(msg, ok = false) {
+    const t = $("toast"); t.textContent = msg; t.className = "toast show" + (ok ? " ok" : "");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = "toast"), 3500);
+  }
+  async function api(path, opts = {}) {
+    const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-Requested-With": "exotic", ...(opts.headers || {}) } });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.reload(); throw new Error("Войдите заново"); }
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Ошибка сервера");
+    return j;
+  }
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const fmt = (p) => `${p.nick} · ${p.game_id} (${p.server})`;
+
+  function render() {
+    const q = $("q").value.trim().toLowerCase();
+    const list = teams.filter((t) => !q || JSON.stringify([t.team_name, t.captain, t.contact, t.tg_username, String(t.tg_id), t.players]).toLowerCase().includes(q));
+    const body = $("rows"); body.replaceChildren();
+    if (!list.length) {
+      const tr = el("tr"), td = el("td", "empty", teams.length ? "Ничего не найдено" : "Пока ни одной заявки. Как только капитан отправит форму, команда появится здесь.");
+      td.colSpan = 5; tr.appendChild(td); body.appendChild(tr); return;
+    }
+    for (const t of list) {
+      const tr = el("tr");
+      tr.appendChild(el("td", "n", t.place));
+      const info = el("td");
+      info.append(el("div", "name", t.team_name), el("small", null, `Капитан: ${t.captain}`), el("small", null, `Связь: ${t.contact}`), el("small", null, t.created));
+      tr.appendChild(info);
+      const roster = el("td"), box = el("div", "roster");
+      (t.players?.main || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, LANES[i] || ""), document.createTextNode(fmt(p))); box.appendChild(d); });
+      (t.players?.subs || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, `Запас ${i + 1}`), document.createTextNode(fmt(p))); box.appendChild(d); });
+      roster.appendChild(box); tr.appendChild(roster);
+      const tgc = el("td"); tgc.append(el("div", null, t.tg_username ? "@" + t.tg_username : "—"), el("small", null, String(t.tg_id)));
+      tr.appendChild(tgc);
+      const act = el("td", "act"), b = el("button", "del", "Удалить");
+      b.type = "button"; b.addEventListener("click", () => askDelete(t)); act.appendChild(b); tr.appendChild(act);
+      body.appendChild(tr);
+    }
+  }
+
+  async function load() {
+    try {
+      const j = await api("/api/admin/teams");
+      teams = j.teams;
+      $("count").textContent = `${j.taken} / ${j.max_teams}`;
+      $("countHint").textContent = j.taken >= j.max_teams ? "Мест нет — регистрация закрыта" : `Свободно мест: ${j.max_teams - j.taken}`;
+      if (document.activeElement !== $("limit")) $("limit").value = j.max_teams;
+      $("resync").classList.toggle("hidden", !j.sheets);
+      render();
+    } catch (e) { toast(e.message); }
+  }
+
+  function askDelete(t) {
+    toDelete = t;
+    $("confirmText").textContent = `«${t.team_name}» (место ${t.place}) исчезнет из базы и из Google Таблицы. Отменить это нельзя.`;
+    $("confirm").showModal();
+  }
+  $("cancelDel").addEventListener("click", () => $("confirm").close());
+  $("okDel").addEventListener("click", async () => {
+    const t = toDelete; $("confirm").close();
+    try { await api(`/api/admin/teams/${t.id}`, { method: "DELETE" }); toast(`Команда «${t.team_name}» удалена`, true); load(); }
+    catch (e) { toast(e.message); }
+  });
+
+  $("limitForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const n = parseInt($("limit").value, 10);
+    try { const j = await api("/api/admin/limit", { method: "POST", body: JSON.stringify({ max_teams: n }) }); toast(`Лимит сохранён: ${j.max_teams}`, true); load(); }
+    catch (err) { toast(err.message); }
+  });
+  $("resync").addEventListener("click", async () => {
+    try { await api("/api/admin/resync", { method: "POST" }); toast("Google Таблица пересобрана", true); }
+    catch (e) { toast(e.message); }
+  });
+  $("logout").addEventListener("click", async () => { await fetch("/api/admin/logout", { method: "POST" }); location.reload(); });
+  $("q").addEventListener("input", render);
+
+  load();
+  setInterval(() => { if (!document.hidden && !$("confirm").open) load(); }, 30000);
+})();
+</script>
+</body>
+</html>

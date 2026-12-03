@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Exotic Cup — вход для организаторов</title>
+<link rel="icon" href="/static/emblem.svg">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/theme.css">
+<style>
+  body { display: grid; place-items: center; padding: 20px; }
+  .card { width: min(380px, 100%); padding: 28px 24px; text-align: center; }
+  .card img { width: 72px; }
+  .card h1 { font-size: 24px; margin: 10px 0 4px; }
+  .card p { color: var(--muted); font-size: 14px; margin-bottom: 22px; }
+  form { text-align: left; display: grid; gap: 14px; }
+  .btn { width: 100%; }
+</style>
+</head>
+<body>
+<main class="frame card">
+  <img src="/static/emblem.svg" alt="">
+  <h1 class="gold-text">Exotic Cup</h1>
+  <p>Панель организатора</p>
+  <form id="f">
+    <div>
+      <label for="pw">Пароль</label>
+      <input id="pw" type="password" autocomplete="current-password" required autofocus>
+    </div>
+    <button class="btn" type="submit" id="go">Войти</button>
+  </form>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+  const t = document.getElementById("toast");
+  document.getElementById("f").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("go"); btn.disabled = true;
+    try {
+      const r = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: document.getElementById("pw").value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || "Не удалось войти");
+      location.reload();
+    } catch (err) {
+      t.textContent = err.message; t.className = "toast show";
+      setTimeout(() => (t.className = "toast"), 4000);
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

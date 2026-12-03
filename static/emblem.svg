@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 132" role="img" aria-label="Exotic Cup">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE9B0"/>
+      <stop offset=".45" stop-color="#E8B54A"/>
+      <stop offset="1" stop-color="#8A5A17"/>
+    </linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1B3A82"/>
+      <stop offset="1" stop-color="#081127"/>
+    </linearGradient>
+    <radialGradient id="c" cx=".5" cy=".42" r=".5">
+      <stop offset="0" stop-color="#5FD4FF" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#5FD4FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- корона -->
+  <path d="M34 22 L42 6 L52 18 L60 2 L68 18 L78 6 L86 22 Z" fill="url(#g)"/>
+  <!-- гексагональный щит -->
+  <path d="M60 18 L104 40 L104 88 L60 128 L16 88 L16 40 Z" fill="url(#g)"/>
+  <path d="M60 25 L97 44 L97 85 L60 119 L23 85 L23 44 Z" fill="url(#b)"/>
+  <circle cx="60" cy="66" r="30" fill="url(#c)"/>
+  <!-- стилизованная E с клинком -->
+  <path d="M46 44 H76 L72 52 H56 V62 H70 L66 70 H56 V80 H74 L70 88 H46 Z" fill="url(#g)"/>
+  <path d="M60 30 L63 40 H57 Z M60 96 L64 104 L60 112 L56 104 Z" fill="#5FD4FF"/>
+</svg>
