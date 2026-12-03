@@ -60,6 +60,10 @@ class RegistrationIn(BaseModel):
     open: bool
 
 
+class LockIn(BaseModel):
+    token: str = Field(max_length=32)
+
+
 class WinIn(BaseModel):
     team_id: int = Field(ge=1, le=2**62)
 
@@ -285,8 +289,9 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     @r.get(base + "/api/dashboard")
     def dashboard(admin: dict = Depends(me)):
         teams_all = db.list_teams()
-        b = shape_bracket(db.bracket_rows(), db.info()["bracket_state"])
-        return {**db.info(), "by_day": db.registrations_by_day(14),
+        info = db.info()
+        b = shape_bracket(db.bracket_rows(), info["bracket_state"])
+        return {**info, "by_day": db.registrations_by_day(14),
                 "recent": [{k: t[k] for k in ("place", "team_name", "captain", "created")}
                            for t in reversed(teams_all[-5:])],
                 "champion": b["champion"],
@@ -311,12 +316,15 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     def bracket_build(admin: dict = Depends(me)):
         db.bracket_build()
         db.audit_add(admin["login"], "перемешал сетку")
+        on_change()
         return shape_bracket(db.bracket_rows(), "draft")
 
     @r.post(base + "/api/bracket/lock")
-    def bracket_lock(admin: dict = Depends(me)):
-        db.bracket_lock()
-        db.audit_add(admin["login"], "закрепил сетку")
+    def bracket_lock(data: LockIn, admin: dict = Depends(me)):
+        db.bracket_lock(data.token)
+        pairs = [f"{m['team_a_name'] or '—'} vs {m['team_b_name'] or 'пропуск'}"
+                 for m in db.bracket_rows() if m["round"] == 1]
+        db.audit_add(admin["login"], "закрепил сетку", "; ".join(pairs))
         on_change()
         return shape_bracket(db.bracket_rows(), "locked")
 

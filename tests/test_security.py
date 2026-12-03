@@ -139,3 +139,12 @@ def test_ttl_cache():
     assert c.get(f) == 2
     c.clear()
     assert c.get(f) == 3
+
+
+def test_ttl_cache_ignores_value_computed_before_clear():
+    c = TTLCache(100, clock=lambda: 0.0)
+    def stale():
+        c.clear()  # админ поменял данные, пока считалось старое значение
+        return "old"
+    assert c.get(stale) == "old"
+    assert c.get(lambda: "new") == "new"

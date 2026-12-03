@@ -14,7 +14,7 @@ log = logging.getLogger("exotic.db")
 _CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
-          "EC036": 409}
+          "EC036": 409, "EC037": 409}
 
 
 class DbError(Exception):
@@ -169,8 +169,8 @@ def bracket_build() -> None:
     _call("SELECT bracket_build()")
 
 
-def bracket_lock() -> None:
-    _call("SELECT bracket_lock()")
+def bracket_lock(token: str) -> None:
+    _call("SELECT bracket_lock(%s)", (token,))
 
 
 def bracket_rows() -> list[dict]:

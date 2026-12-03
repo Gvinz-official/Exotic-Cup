@@ -495,9 +495,9 @@
     svg.append(sv("polyline", { points: pts, fill: "none", stroke: "#6FB2FF", "stroke-width": 3, "stroke-linejoin": "round" }));
     rows.forEach((r, i) => {
       svg.append(sv("circle", { cx: x(i), cy: y(r.n), r: 4, fill: "#CFE8FF" }));
-      if (i % 2 === 0 || i === rows.length - 1) { const t = sv("text", { x: x(i), y: H - 8, "text-anchor": "middle", fill: "#9AA8CC", "font-size": 12 }); t.textContent = r.day; svg.append(t); }
+      if (i % 2 === 0 || i === rows.length - 1) { const t = sv("text", { x: x(i), y: H - 8, "text-anchor": "middle", fill: "#9AA8CC", "font-size": window.innerWidth < 600 ? 22 : 12 }); t.textContent = r.day; svg.append(t); }
     });
-    const peak = sv("text", { x: P, y: 16, fill: "#9AA8CC", "font-size": 12 }); peak.textContent = `максимум за день: ${max}`; svg.append(peak);
+    const peak = sv("text", { x: P, y: 16, fill: "#9AA8CC", "font-size": window.innerWidth < 600 ? 22 : 12 }); peak.textContent = `максимум за день: ${max}`; svg.append(peak);
     box.append(svg);
   }
   function drawRing(taken, max) {
@@ -550,7 +550,9 @@
   $("qReg").addEventListener("click", toggleRegistration);
 
   // ---------- сетка ----------
+  let bracketToken = null;
   function renderBracket(b) {
+    bracketToken = b.token || null;
     $("bState").textContent = "Сетка: " + STATE_RU[b.state];
     $("bState").className = "badge-state st-" + b.state;
     $("bBuild").textContent = b.state === "draft" ? "Перемешать" : "Собрать сетку";
@@ -603,7 +605,8 @@
   $("bLock").addEventListener("click", () => ask("Закрепить сетку?",
     "После закрепления перемешать сетку, удалить команды или снова открыть регистрацию будет нельзя. Игроки увидят сетку в боте.",
     "Закрепить", async () => {
-      try { renderBracket(await send("/bracket/lock", "POST")); toast("Сетка закреплена", true); } catch (e) { toast(e.message); }
+      try { renderBracket(await send("/bracket/lock", "POST", { token: bracketToken })); toast("Сетка закреплена", true); }
+      catch (e) { toast(e.message); loadBracket(); }
     }));
   $("q").addEventListener("input", renderTeams);
 

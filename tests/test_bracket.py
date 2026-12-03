@@ -45,3 +45,8 @@ def test_round_titles():
     assert round_title(1, 5) == "1/16 финала"
     assert round_title(1, 7) == "Раунд 1"
     assert ROUND_NAMES[0] == "Финал"
+
+
+def test_admin_shape_carries_draft_token_public_does_not():
+    assert shape_bracket(ROWS, "draft")["token"] == "3"
+    assert "token" not in shape_bracket(ROWS, "locked", public=True)

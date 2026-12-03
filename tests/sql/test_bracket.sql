@@ -70,6 +70,21 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM matches) = 0, 'matches gone';
 END $$;
 
+-- 5b. закрепить можно только тот черновик, который видел админ
+DO $$
+DECLARE t1 text;
+BEGIN
+  PERFORM register_team('Team 1', 'Cap1', '@cap1', '{}', 2001, NULL) WHERE false;
+END $$;
+SELECT set_registration(false);
+SELECT bracket_build();
+CREATE TEMP TABLE seen AS SELECT max(id)::text AS t FROM matches;
+SELECT bracket_build();
+SELECT pg_temp.expect_err($q$SELECT bracket_lock((SELECT t FROM seen))$q$, 'EC037');
+SELECT pg_temp.expect_err($q$SELECT bracket_lock('garbage')$q$, 'EC037');
+DO $$ BEGIN ASSERT bracket_state() = 'draft', 'still draft'; END $$;
+SELECT set_registration(true);
+
 -- 6. 8 команд: 4/2/1; закрепление; дальше ни перемешать, ни удалить, ни открыть
 DO $$ BEGIN
   PERFORM register_team('Team ' || i, 'Cap' || i, '@cap' || i, '{}', 1000 + i, NULL) FROM generate_series(3, 8) i;
@@ -80,11 +95,11 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM bracket_get() WHERE round = 3) = 1, 'r3';
   ASSERT (SELECT count(DISTINCT x) FROM (SELECT team_a x FROM bracket_get() WHERE round = 1
                                           UNION ALL SELECT team_b FROM bracket_get() WHERE round = 1) t) = 8, 'all teams once';
-  PERFORM bracket_lock();
+  PERFORM bracket_lock((SELECT max(id)::text FROM matches));
   ASSERT bracket_state() = 'locked', 'locked';
 END $$;
 SELECT pg_temp.expect_err($q$SELECT bracket_build()$q$, 'EC030');
-SELECT pg_temp.expect_err($q$SELECT bracket_lock()$q$, 'EC030');
+SELECT pg_temp.expect_err($q$SELECT bracket_lock((SELECT max(id)::text FROM matches))$q$, 'EC030');
 SELECT pg_temp.expect_err($q$SELECT delete_team((SELECT min(id) FROM teams))$q$, 'EC030');
 SELECT pg_temp.expect_err($q$SELECT set_registration(true)$q$, 'EC030');
 

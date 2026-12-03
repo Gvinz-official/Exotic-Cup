@@ -75,14 +75,21 @@ class TTLCache:
     def __init__(self, ttl: float, clock=time.monotonic):
         self.ttl, self.clock = ttl, clock
         self._value, self._until = None, -1.0
+        self._generation = 0
 
     def get(self, compute) -> Any:
         now = self.clock()
-        if now >= self._until:
-            self._value, self._until = compute(), now + self.ttl
-        return self._value
+        if now < self._until:
+            return self._value
+        generation = self._generation
+        value = compute()
+        # если пока считали, данные поменялись (clear) — не кэшируем устаревшее
+        if generation == self._generation:
+            self._value, self._until = value, now + self.ttl
+        return value
 
     def clear(self) -> None:
+        self._generation += 1
         self._until = -1.0
 
 

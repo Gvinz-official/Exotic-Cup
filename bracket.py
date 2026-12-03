@@ -37,4 +37,7 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
     champion = None
     if final["winner"] is not None:
         champion = final["team_a_name"] if final["winner"] == final["team_a"] else final["team_b_name"]
-    return {"state": state, "rounds": rounds, "champion": champion}
+    shaped = {"state": state, "rounds": rounds, "champion": champion}
+    if not public:
+        shaped["token"] = str(max(r["id"] for r in rows))  # какой черновик видит админ
+    return shaped

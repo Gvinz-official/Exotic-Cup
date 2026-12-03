@@ -368,7 +368,7 @@ GRANT EXECUTE ON FUNCTION
 -- Закрытие регистрации и сетка на вылет.
 -- EC030 сетка закреплена, EC031 меньше 2 команд, EC032 сначала закройте регистрацию,
 -- EC033 матч не готов / команда не из матча / победитель уже есть, EC034 отменить нельзя,
--- EC035 регистрация закрыта, EC036 сетка не собрана или не закреплена.
+-- EC035 регистрация закрыта, EC036 сетка не собрана или не закреплена, EC037 черновик изменился.
 -- =====================================================================
 
 CREATE OR REPLACE FUNCTION _bracket_state() RETURNS text
@@ -470,7 +470,10 @@ BEGIN
     UPDATE settings SET value = 'draft' WHERE key = 'bracket_state';
 END $$;
 
-CREATE OR REPLACE FUNCTION bracket_lock() RETURNS void
+DROP FUNCTION IF EXISTS bracket_lock();
+-- Закрепить можно только тот черновик, который админ видел: p_token = max(id) его матчей
+-- (каждое перемешивание создаёт новые id). Иначе EC037.
+CREATE OR REPLACE FUNCTION bracket_lock(p_token text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     PERFORM pg_advisory_xact_lock(4242);
@@ -479,6 +482,9 @@ BEGIN
     END IF;
     IF _bracket_state() <> 'draft' THEN
         RAISE EXCEPTION 'Сначала соберите сетку' USING ERRCODE = 'EC036';
+    END IF;
+    IF p_token IS DISTINCT FROM (SELECT max(id)::text FROM matches) THEN
+        RAISE EXCEPTION 'Сетку только что перемешали — проверьте новый вариант' USING ERRCODE = 'EC037';
     END IF;
     UPDATE settings SET value = 'locked' WHERE key = 'bracket_state';
 END $$;
@@ -551,8 +557,8 @@ $$;
 REVOKE ALL ON matches FROM PUBLIC;
 REVOKE ALL ON SEQUENCE matches_id_seq FROM PUBLIC;
 REVOKE ALL ON FUNCTION _bracket_state(), _feed_next(int, int, bigint), bracket_state(),
-    tournament_info(), set_registration(boolean), bracket_build(), bracket_lock(), bracket_get(),
+    tournament_info(), set_registration(boolean), bracket_build(), bracket_lock(text), bracket_get(),
     match_win(bigint, bigint), match_undo(bigint), registrations_by_day(int) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bracket_state(), tournament_info(), set_registration(boolean),
-    bracket_build(), bracket_lock(), bracket_get(), match_win(bigint, bigint), match_undo(bigint),
+    bracket_build(), bracket_lock(text), bracket_get(), match_win(bigint, bigint), match_undo(bigint),
     registrations_by_day(int) TO exotic_app;
