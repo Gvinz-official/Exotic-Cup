@@ -18,6 +18,8 @@ Telegram Mini App для регистрации команд на турнир E
 | `security.py` | Проверка подписи Telegram, сессии админа, защита от перебора пароля |
 | `roster.py` | Проверка состава: 5 линий и до 2 запасных |
 | `keepalive.py` | Самопинг `/health` каждые 10 минут |
+| `bot.py` | Тексты бота и ответы на /start, /rules |
+| `notify.py` | Уведомления админам |
 | `static/` | Форма регистрации, тема, эмблема |
 | `pages/` | Админка и вход (отдаются только через `/admin`) |
 
@@ -90,12 +92,32 @@ Telegram Mini App для регистрации команд на турнир E
 - **Уведомления о новых командах.** Впишите в `ADMIN_CHAT_ID` ID всех админов через запятую. Свой ID можно узнать у бота [@userinfobot](https://t.me/userinfobot). Каждый админ должен один раз нажать **/start** в боте турнира: Telegram не даёт ботам писать тем, кто их не запускал.
 - **Админ-панель.** Все админы входят в `/admin` с одним и тем же `ADMIN_PASSWORD`.
 
-## 4. Кнопка в боте
+## 4. Оформление бота
+
+Один раз после деплоя, на своём компьютере в папке проекта:
 
 ```bash
-pip install -r requirements.txt
-WEBAPP_URL=https://<ваш-сервис>.onrender.com BOT_TOKEN=... python setup_bot.py
+pip install python-dotenv
+WEBAPP_URL=https://<ваш-сервис>.onrender.com BOT_TOKEN=<токен> python setup_bot.py
 ```
+
+В Windows (PowerShell):
+```powershell
+pip install python-dotenv
+$env:WEBAPP_URL="https://<ваш-сервис>.onrender.com"; $env:BOT_TOKEN="<токен>"; python setup_bot.py
+```
+
+Скрипт ставит:
+- имя и описания бота;
+- команды `/start` и `/rules`;
+- кнопку меню «🏆 Регистрация»;
+- вебхук: на `/start` бот отвечает приветствием и кнопкой «Зарегистрировать команду».
+
+Запросы Telegram проверяются по секретному заголовку.
+
+**Аватарка:** @BotFather → `/setuserpic` → выберите бота → отправьте `static/bot-avatar.png`.
+
+**Свои правила для `/rules`:** добавьте в Render переменную `TOURNAMENT_RULES` с текстом. Без неё бот покажет общие правила регистрации.
 
 ## 5. Админка
 

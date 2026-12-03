@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
+import bot  # noqa: E402
 import db  # noqa: E402
 import keepalive  # noqa: E402
 import notify  # noqa: E402
@@ -32,6 +33,8 @@ log = logging.getLogger("exotic")
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 ADMIN_CHAT_IDS = notify.parse_chat_ids(os.getenv("ADMIN_CHAT_ID"))
+WEBAPP_URL = (os.getenv("WEBAPP_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").rstrip("/")
+WEBHOOK_SECRET = bot.webhook_secret(BOT_TOKEN)
 SESSION_SECRET = session_key(os.getenv("SESSION_SECRET") or hashlib.sha256(
     f"exotic:{BOT_TOKEN}".encode()).hexdigest(), ADMIN_PASSWORD)
 SESSIONS_VALID_FROM = {"t": 0.0}  # «Выйти» отзывает все сессии, выданные раньше
@@ -249,6 +252,21 @@ def admin_export():
 def _csv_safe(v):
     s = str(v)
     return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
+@app.post("/tg/webhook")
+async def tg_webhook(request: Request):
+    """Сообщения боту. Telegram подписывает запрос секретом, заданным в setup_bot.py."""
+    got = request.headers.get("x-telegram-bot-api-secret-token", "")
+    if not hmac.compare_digest(got.encode(), WEBHOOK_SECRET.encode()):
+        raise HTTPException(403, "Нет доступа")
+    try:
+        update = await request.json()
+    except ValueError:
+        return {}
+    if not isinstance(update, dict) or not WEBAPP_URL:
+        return {}
+    return bot.handle_update(update, WEBAPP_URL, os.getenv("TOURNAMENT_RULES")) or {}
 
 
 @app.get("/")
