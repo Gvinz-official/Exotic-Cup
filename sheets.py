@@ -19,6 +19,25 @@ def _rgb(hex_color: str) -> dict:
     return {k: int(h[i:i + 2], 16) / 255 for k, i in (("red", 0), ("green", 2), ("blue", 4))}
 
 
+def explain_google_error(exc: BaseException) -> str:
+    """Понятная админу причина ошибки Google (без секретов)."""
+    name = type(exc).__name__
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if name == "SpreadsheetNotFound" or status == 404:
+        return ("Таблица не найдена: проверьте SHEET_ID и что таблица открыта "
+                "сервисному аккаунту (Поделиться → Редактор)")
+    if status == 403:
+        return ("Нет доступа: дайте сервисному аккаунту права «Редактор» в таблице "
+                "и проверьте, что в Google Cloud включён Google Sheets API")
+    if status == 429:
+        return "Google временно ограничил запросы (лимит), попробуйте через минуту"
+    if name in ("RefreshError", "TransportError") or "invalid_grant" in str(exc):
+        return "Ключ Google не принят: возможно, его удалили — создайте новый и обновите GOOGLE_CREDS_JSON"
+    if isinstance(exc, (ValueError, KeyError)):
+        return "Ключ в GOOGLE_CREDS_JSON повреждён: вставьте JSON-файл ключа целиком, от { до }"
+    return f"Google вернул ошибку ({name}), подробности в логах Render"
+
+
 def _open_sheet(creds_file: str | None, creds_json: str | None, sheet_id: str):
     import gspread
     if creds_json:
@@ -47,6 +66,7 @@ class Sheets:
         self._retry_after = retry_after
         self._next_try = 0.0
         self._connect = connect
+        self.last_error = ""
         if connect is None and sheet_id and (creds_file or creds_json):
             self._connect = lambda: _open_sheet(creds_file, creds_json, sheet_id)
         if self._connect is None:
@@ -61,8 +81,10 @@ class Sheets:
         if self._ws is None and self._connect is not None and time.monotonic() >= self._next_try:
             try:
                 self._ws = self._connect()
-            except Exception:
+                self.last_error = ""
+            except Exception as exc:
                 self._next_try = time.monotonic() + self._retry_after
+                self.last_error = explain_google_error(exc)
                 log.exception("Не удалось подключиться к Google Таблице, повторю позже")
         return self._ws
 
@@ -80,7 +102,8 @@ class Sheets:
                     # В таблице чужие данные: ничего не стираем, шапку вставляем сверху
                     ws.insert_row(HEADERS, index=1, value_input_option="RAW")
                 ws.append_row(team_to_row(team), value_input_option="RAW", table_range="A1")
-            except Exception:
+            except Exception as exc:
+                self.last_error = explain_google_error(exc)
                 log.exception("Google: не удалось добавить команду")
                 return
             if fresh:
@@ -95,7 +118,8 @@ class Sheets:
                 ws.clear()
                 ws.update(values=[HEADERS] + [team_to_row(t) for t in teams], range_name="A1",
                           value_input_option="RAW")
-            except Exception:
+            except Exception as exc:
+                self.last_error = explain_google_error(exc)
                 log.exception("Google: не удалось пересобрать таблицу")
                 return False
             self._style_safely()

@@ -271,7 +271,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         if not sheets.enabled:
             raise HTTPException(503, "Google Таблица не настроена")
         if not mirror_all():
-            raise HTTPException(502, "Google не ответил, попробуйте позже")
+            raise HTTPException(502, "Google Таблица: " + (sheets.last_error or "не ответил, попробуйте позже"))
         return {"ok": True}
 
     @r.get(base + "/api/export.csv")

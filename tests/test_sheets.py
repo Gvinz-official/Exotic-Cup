@@ -131,3 +131,42 @@ def test_sheets_connects_lazily_and_retries_after_failure():
 
 def test_sheets_disabled_without_config():
     assert not Sheets(None, None, None).enabled
+
+
+from sheets import explain_google_error
+
+
+class _Resp:
+    def __init__(self, code):
+        self.status_code = code
+
+
+class APIError(Exception):
+    def __init__(self, code):
+        self.response = _Resp(code)
+
+
+class SpreadsheetNotFound(Exception):
+    pass
+
+
+class RefreshError(Exception):
+    pass
+
+
+def test_explain_google_error_categories():
+    assert "доступ" in explain_google_error(APIError(403))
+    assert "SHEET_ID" in explain_google_error(APIError(404))
+    assert "SHEET_ID" in explain_google_error(SpreadsheetNotFound())
+    assert "GOOGLE_CREDS_JSON" in explain_google_error(ValueError("Expecting value"))
+    assert "ключ" in explain_google_error(RefreshError("invalid_grant")).lower()
+    assert "лимит" in explain_google_error(APIError(429))
+    assert explain_google_error(RuntimeError("boom"))
+
+
+def test_sheets_remembers_last_error_reason():
+    def connect():
+        raise SpreadsheetNotFound()
+    s = Sheets(None, None, "x", connect=connect, retry_after=0)
+    assert s.resync([]) is False
+    assert "SHEET_ID" in s.last_error
