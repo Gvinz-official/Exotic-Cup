@@ -21,6 +21,7 @@ import bot  # noqa: E402
 import db  # noqa: E402
 import keepalive  # noqa: E402
 import notify  # noqa: E402
+from notifier import Notifier  # noqa: E402
 from roster import clean_text, validate_roster  # noqa: E402
 from admin_service import AdminService  # noqa: E402
 from auth import valid_admin_path  # noqa: E402
@@ -49,6 +50,9 @@ admins = AdminService(db, SECRET, lambda chat, code, purpose:
                       notify.send_code(BOT_TOKEN, chat, code, purpose))
 
 
+notifier = Notifier(db, lambda chat, text: notify.send_text(BOT_TOKEN, chat, text))
+
+
 async def bootstrap_owner() -> None:
     """Создаёт главного админа из OWNER_LOGIN/OWNER_PASSWORD; если база спит или недоступна — повторяет."""
     flag = lambda name: os.getenv(name, "") == "1"  # noqa: E731
@@ -67,6 +71,7 @@ async def bootstrap_owner() -> None:
 async def lifespan(_app: FastAPI):
     tasks = [asyncio.create_task(keepalive.run(os.getenv("RENDER_EXTERNAL_URL"),
                                                int(os.getenv("KEEPALIVE_SECONDS", "600"))))]
+    tasks.append(asyncio.create_task(notifier.run()))
     if ADMIN_PATH:
         tasks.append(asyncio.create_task(bootstrap_owner()))
     else:
@@ -80,11 +85,22 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 app.add_middleware(BodyLimit, limit=64 * 1024)
 status_cache = TTLCache(10)
 bracket_cache = TTLCache(15)
+settings_cache = TTLCache(30)
 
 
 def clear_public_caches() -> None:
+    """После действий админа: свежие данные игрокам и пересчёт расписания уведомлений."""
     status_cache.clear()
     bracket_cache.clear()
+    settings_cache.clear()
+    notifier.poke()
+
+
+def requirements() -> dict:
+    st = settings_cache.get(db.get_settings)
+    channel = st["tg_channel"] or None
+    return {"telegram": channel, "telegram_url": f"https://t.me/{channel[1:]}" if channel else None,
+            "youtube": st["youtube_url"] or None}
 
 
 def public_bracket() -> dict:
@@ -166,7 +182,20 @@ def api_status(data: StatusIn):
     is_open = st["registration_open"] and st["bracket_state"] == "none" and st["taken"] < st["max_teams"]
     return {"taken": st["taken"], "max_teams": st["max_teams"], "open": is_open,
             "registration_open": st["registration_open"], "bracket_state": st["bracket_state"],
-            "my_team": my_team}
+            "my_team": my_team, "requirements": requirements()}
+
+
+@app.post("/api/check-sub")
+def api_check_sub(data: StatusIn):
+    try:
+        user = verify_init_data(data.init_data, BOT_TOKEN)
+    except ValueError as exc:
+        raise HTTPException(403, str(exc))
+    channel = requirements()["telegram"]
+    if not channel:
+        return {"ok": True, "checked": False}
+    member = notify.channel_member(BOT_TOKEN, channel, int(user["id"]))
+    return {"ok": member is not False, "checked": member is not None}
 
 
 @app.get("/api/bracket")
@@ -188,9 +217,17 @@ def api_register(data: Registration, bg: BackgroundTasks):
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     tg_id = int(user["id"])
+    channel = requirements()["telegram"]
+    if channel and notify.channel_member(BOT_TOKEN, channel, tg_id) is False:
+        raise HTTPException(403, f"Подпишитесь на канал {channel} и нажмите «Проверить»")
     res = db.register(team_name, captain, contact, players, tg_id, user.get("username"))
     clear_public_caches()
     bg.add_task(mirror_new_team, tg_id)
+    bg.add_task(notify.send_text, BOT_TOKEN, tg_id,
+                f"✅ Команда «{team_name}» зарегистрирована на Exotic Cup!\n"
+                f"Место: {res['place']} из {res['max_teams']}.\n\n"
+                "Когда организаторы назначат время вашего матча, я пришлю сообщение. "
+                "За час до игры напомню, а перед матчем пришлю код лобби.")
     bg.add_task(notify_admin, f"🛡 Новая команда #{res['place']}/{res['max_teams']}: "
                               f"{team_name} (капитан {captain}, {contact})")
     return {"ok": True, "place": res["place"], "total": res["total"], "max_teams": res["max_teams"]}
@@ -200,7 +237,8 @@ def api_register(data: Registration, bg: BackgroundTasks):
 
 if ADMIN_PATH:
     app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE,
-                                           clear_public_caches))
+                                           clear_public_caches,
+                                           lambda ch: notify.bot_channel_problem(BOT_TOKEN, ch)))
 
 
 @app.post("/tg/webhook")

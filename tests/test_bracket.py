@@ -50,3 +50,19 @@ def test_round_titles():
 def test_admin_shape_carries_draft_token_public_does_not():
     assert shape_bracket(ROWS, "draft")["token"] == "3"
     assert "token" not in shape_bracket(ROWS, "locked", public=True)
+
+
+def test_shape_includes_schedule_tp_and_hides_lobby_from_public():
+    from datetime import datetime, timezone
+    rows = [dict(r, technical=False, starts_at=None, lobby_code=None, referee=None, lobby_at=None,
+                 time_sent=None, reminder_sent=None, lobby_sent=None, result_sent=None) for r in ROWS]
+    rows[0].update(technical=True, starts_at=datetime(2026, 12, 5, 16, 40, tzinfo=timezone.utc),
+                   lobby_code="325554", referee="Тимур", time_sent="ok", lobby_sent="fail")
+    admin = shape_bracket(rows, "locked")
+    m = admin["rounds"][0]["matches"][0]
+    assert m["no"] == 1 and m["technical"] is True and m["starts"] == "5 декабря, 21:40"
+    assert m["lobby"]["code"] == "325554" and m["delivery"]["lobby"] == "fail"
+    assert admin["rounds"][1]["matches"][0]["no"] == 3
+    pub = shape_bracket(rows, "locked", public=True)["rounds"][0]["matches"][0]
+    assert pub["starts"] == "5 декабря, 21:40" and pub["technical"] is True
+    assert "lobby" not in pub and "delivery" not in pub

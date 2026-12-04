@@ -1,4 +1,5 @@
-"""Превращает строки bracket_get() в структуру для страниц: раунды, матчи, чемпион."""
+"""Превращает строки bracket_full() в структуру для страниц: раунды, матчи, чемпион."""
+from tz import fmt_time, to_local_input
 
 ROUND_NAMES = ["Финал", "Полуфинал", "1/4 финала", "1/8 финала", "1/16 финала", "1/32 финала"]
 
@@ -19,6 +20,7 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
         return {"state": state, "rounds": [], "champion": None}
     total = max(r["round"] for r in rows)
     rounds = []
+    numbers = {r["id"]: i + 1 for i, r in enumerate(sorted(rows, key=lambda x: (x["round"], x["slot"])))}
     for no in range(1, total + 1):
         matches = []
         for r in (x for x in rows if x["round"] == no):
@@ -28,9 +30,17 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
             m = {"a": _team(r["team_a"], r["team_a_name"], public),
                  "b": _team(r["team_b"], r["team_b_name"], public),
                  "winner": winner,
-                 "bye": no == 1 and (r["team_a"] is None) != (r["team_b"] is None)}
+                 "bye": no == 1 and (r["team_a"] is None) != (r["team_b"] is None),
+                 "no": numbers[r["id"]],
+                 "technical": bool(r.get("technical")),
+                 "starts": fmt_time(r["starts_at"]) if r.get("starts_at") else None}
             if not public:
                 m["id"] = r["id"]
+                m["starts_input"] = to_local_input(r.get("starts_at"))
+                m["lobby"] = {"code": r.get("lobby_code"), "referee": r.get("referee"),
+                              "at": fmt_time(r["lobby_at"]) if r.get("lobby_at") else None,
+                              "at_input": to_local_input(r.get("lobby_at"))}
+                m["delivery"] = {k: r.get(f"{k}_sent") for k in ("time", "reminder", "lobby", "result")}
             matches.append(m)
         rounds.append({"title": round_title(no, total), "matches": matches})
     final = rows[-1] if rows[-1]["round"] == total else next(r for r in rows if r["round"] == total)

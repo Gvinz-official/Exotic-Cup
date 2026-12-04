@@ -9,13 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from bracket import round_title
+from tz import TASHKENT, fmt_time  # noqa: F401  (fmt_time реэкспортируется для тестов)
 
 log = logging.getLogger("exotic.notifier")
 
-TASHKENT = timezone(timedelta(hours=5))  # без летнего времени
 REMINDER_BEFORE = timedelta(hours=1)
-MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
-          "сентября", "октября", "ноября", "декабря"]
 _ORDER = {"cancel": 0, "result": 1, "time": 2, "lobby": 3, "reminder": 4, "reminder_skip": 5}
 
 
@@ -24,11 +22,6 @@ class Item:
     due: datetime
     kind: str
     row: dict
-
-
-def fmt_time(ts: datetime) -> str:
-    t = ts.astimezone(TASHKENT)
-    return f"{t.day} {MONTHS[t.month - 1]}, {t:%H:%M}"
 
 
 def due_items(rows: list[dict], now: datetime) -> list[Item]:

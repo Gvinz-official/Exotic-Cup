@@ -173,3 +173,11 @@ def test_normalize_youtube():
     for bad in ("http://youtube.com/@x", "https://evil.com/youtube.com", "javascript:alert(1)", "https://youtube.com.evil.io/x"):
         with pytest.raises(ValueError):
             normalize_youtube(bad)
+
+
+def test_parse_local_and_back():
+    from tz import parse_local, to_local_input
+    ts = parse_local("2026-12-05T21:40")
+    assert ts == datetime(2026, 12, 5, 16, 40, tzinfo=UTC)
+    assert to_local_input(ts) == "2026-12-05T21:40"
+    assert parse_local("") is None

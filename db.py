@@ -14,7 +14,7 @@ log = logging.getLogger("exotic.db")
 _CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
-          "EC036": 409, "EC037": 409}
+          "EC036": 409, "EC037": 409, "EC040": 422}
 
 
 class DbError(Exception):
@@ -174,11 +174,11 @@ def bracket_lock(token: str) -> None:
 
 
 def bracket_rows() -> list[dict]:
-    return _call("SELECT * FROM bracket_get()")
+    return _call("SELECT * FROM bracket_full()")
 
 
-def match_win(match_id: int, team_id: int) -> None:
-    _call("SELECT match_win(%s, %s)", (match_id, team_id))
+def match_win(match_id: int, team_id: int, technical: bool = False) -> None:
+    _call("SELECT match_win(%s, %s, %s)", (match_id, team_id, technical))
 
 
 def match_undo(match_id: int) -> None:
@@ -187,3 +187,33 @@ def match_undo(match_id: int) -> None:
 
 def registrations_by_day(days: int = 14) -> list[dict]:
     return _call("SELECT * FROM registrations_by_day(%s)", (days,))
+
+
+# ---------- Каналы и уведомления ----------
+
+def get_settings() -> dict:
+    return _call("SELECT * FROM get_settings()")[0]
+
+
+def set_setting(key: str, value: str) -> None:
+    _call("SELECT set_setting(%s, %s)", (key, value))
+
+
+def match_schedule(match_id: int, starts_at) -> None:
+    _call("SELECT match_schedule(%s, %s)", (match_id, starts_at))
+
+
+def match_lobby(match_id: int, code: str | None, referee: str | None, send_at) -> None:
+    _call("SELECT match_lobby(%s, %s, %s, %s)", (match_id, code, referee, send_at))
+
+
+def match_resend(match_id: int, kind: str) -> None:
+    _call("SELECT match_resend(%s, %s)", (match_id, kind))
+
+
+def notify_queue() -> list[dict]:
+    return _call("SELECT * FROM notify_queue()")
+
+
+def notify_mark(match_id: int, kind: str, status: str) -> None:
+    _call("SELECT notify_mark(%s, %s, %s)", (match_id, kind, status))

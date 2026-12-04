@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 
 import db
 from bracket import shape_bracket
+from settings_rules import normalize_channel, normalize_youtube
+from tz import parse_local
 from admin_service import CODE_TTL, SESSION_TTL, AdminService, AuthError
 from security import client_ip
 from sheets import HEADERS, team_to_row
@@ -66,6 +68,26 @@ class LockIn(BaseModel):
 
 class WinIn(BaseModel):
     team_id: int = Field(ge=1, le=2**62)
+    technical: bool = False
+
+
+class SettingsIn(BaseModel):
+    tg_channel: str = Field(default="", max_length=200)
+    youtube_url: str = Field(default="", max_length=200)
+
+
+class ScheduleIn(BaseModel):
+    starts_at: str | None = Field(default=None, max_length=32)
+
+
+class LobbyIn(BaseModel):
+    code: str | None = Field(default=None, max_length=64)
+    referee: str | None = Field(default=None, max_length=60)
+    send_at: str | None = Field(default=None, max_length=32)
+
+
+class ResendIn(BaseModel):
+    kind: str = Field(pattern="^(time|lobby|result)$")
 
 
 def _csv_safe(v) -> str:
@@ -74,7 +96,7 @@ def _csv_safe(v) -> str:
 
 
 def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secure: bool,
-                  on_change=lambda: None) -> APIRouter:
+                  on_change=lambda: None, channel_problem=lambda channel: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -340,8 +362,9 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.post(base + "/api/matches/{match_id}/win")
     def match_win(data: WinIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
-        db.match_win(match_id, data.team_id)
-        db.audit_add(admin["login"], "результат матча", _match_label(match_id, data.team_id))
+        db.match_win(match_id, data.team_id, data.technical)
+        db.audit_add(admin["login"], "тех. победа" if data.technical else "результат матча",
+                     _match_label(match_id, data.team_id))
         on_change()
         return shape_bracket(db.bracket_rows(), "locked")
 
@@ -350,6 +373,58 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         label = _match_label(match_id)
         db.match_undo(match_id)
         db.audit_add(admin["login"], "отменил результат", label)
+        on_change()
+        return shape_bracket(db.bracket_rows(), "locked")
+
+    # ---------- каналы, расписание, лобби ----------
+
+    @r.get(base + "/api/settings")
+    def get_settings(admin: dict = Depends(me)):
+        return db.get_settings()
+
+    @r.post(base + "/api/settings")
+    def save_settings(data: SettingsIn, admin: dict = Depends(me)):
+        try:
+            channel, youtube = normalize_channel(data.tg_channel), normalize_youtube(data.youtube_url)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        if channel and channel != db.get_settings()["tg_channel"]:
+            problem = channel_problem(channel)
+            if problem:
+                raise HTTPException(422, problem)
+        db.set_setting("tg_channel", channel)
+        db.set_setting("youtube_url", youtube)
+        db.audit_add(admin["login"], "условия регистрации",
+                     f"Telegram: {channel or '—'}; YouTube: {youtube or '—'}")
+        on_change()
+        return db.get_settings()
+
+    def _time_or_422(value: str | None):
+        try:
+            return parse_local(value)
+        except ValueError:
+            raise HTTPException(422, "Неверная дата и время")
+
+    @r.post(base + "/api/matches/{match_id}/schedule")
+    def match_schedule(data: ScheduleIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        starts = _time_or_422(data.starts_at)
+        db.match_schedule(match_id, starts)
+        db.audit_add(admin["login"], "время матча" if starts else "снял время матча",
+                     f"{_match_label(match_id)}{': ' + data.starts_at.replace('T', ' ') if starts and data.starts_at else ''}")
+        on_change()
+        return shape_bracket(db.bracket_rows(), "locked")
+
+    @r.post(base + "/api/matches/{match_id}/lobby")
+    def match_lobby(data: LobbyIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        send_at = _time_or_422(data.send_at)
+        db.match_lobby(match_id, data.code, data.referee, send_at)
+        db.audit_add(admin["login"], "лобби" if (data.code or "").strip() else "снял лобби", _match_label(match_id))
+        on_change()
+        return shape_bracket(db.bracket_rows(), "locked")
+
+    @r.post(base + "/api/matches/{match_id}/resend")
+    def match_resend(data: ResendIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        db.match_resend(match_id, data.kind)
         on_change()
         return shape_bracket(db.bracket_rows(), "locked")
 
