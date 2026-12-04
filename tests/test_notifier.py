@@ -48,8 +48,6 @@ def test_lobby_now_or_scheduled():
 
 
 def test_cancel_goes_before_new_result():
-    items = due_items([row(winner_name="Beta", result_sent="undo")], NOW)
-    assert [i.kind for i in items] == ["cancel"]
     items = due_items([row(winner_name="Beta", result_sent=None)], NOW)
     assert [i.kind for i in items] == ["result"]
 
@@ -80,7 +78,7 @@ class FakeStore:
     def notify_queue(self):
         return [r for r in self.rows if not any(m[0] == r["match_id"] for m in self.marks)]
 
-    def notify_mark(self, match_id, kind, status):
+    def notify_mark(self, match_id, kind, status, fp):
         self.marks.append((match_id, kind, status))
 
 
@@ -88,10 +86,10 @@ def test_notifier_sends_to_both_captains_and_marks():
     sent = []
     store = FakeStore([row(lobby_code="999")])
     n = Notifier(store, lambda chat, text: sent.append((chat, text)) or True, clock=lambda: NOW)
-    nxt = n.process()
+    n.process()
     assert [c for c, _ in sent] == [111, 222]
     assert store.marks == [(7, "lobby", "ok")]
-    assert nxt is None
+    assert n.process() is None
 
 
 def test_notifier_marks_fail_when_any_captain_unreachable():
@@ -181,3 +179,45 @@ def test_parse_local_and_back():
     assert ts == datetime(2026, 12, 5, 16, 40, tzinfo=UTC)
     assert to_local_input(ts) == "2026-12-05T21:40"
     assert parse_local("") is None
+
+
+
+def test_cancel_and_new_result_in_one_pass():
+    items = due_items([row(winner_name="Beta", result_sent="undo")], NOW)
+    assert [i.kind for i in items] == ["cancel", "result"]
+
+
+def test_marks_pass_fingerprint_of_snapshot():
+    got = []
+
+    class S(FakeStore):
+        def notify_mark(self, match_id, kind, status, fp):
+            got.append((kind, fp))
+            super().notify_mark(match_id, kind, status, fp)
+
+    store = S([row(lobby_code="1", fp_lobby="1|", fp_time="t", fp_result="r", fp_cancel="c")])
+    Notifier(store, lambda *a: True, clock=lambda: NOW).process()
+    assert got == [("lobby", "1|")]
+
+
+def test_process_asks_to_rerun_after_sending():
+    store = FakeStore([row(lobby_code="1")])
+    assert Notifier(store, lambda *a: True, clock=lambda: NOW).process() == NOW
+
+
+def test_backoff_grows_and_caps():
+    n = Notifier(FakeStore([]), lambda *a: True, clock=lambda: NOW, max_sleep=600)
+    assert [n.backoff(i) for i in (1, 2, 3, 10)] == [60, 120, 240, 600]
+
+
+def test_parse_local_rejects_absurd_dates():
+    from tz import parse_local
+    for bad in ("0001-01-01T00:00", "3000-01-01T00:00", "nonsense"):
+        with pytest.raises(ValueError):
+            parse_local(bad)
+
+
+def test_youtube_rejects_userinfo_and_backslash():
+    for bad in ("https://evil.com\\@youtube.com/x", "https://user@youtube.com/x"):
+        with pytest.raises(ValueError):
+            normalize_youtube(bad)

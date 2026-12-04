@@ -14,7 +14,7 @@ log = logging.getLogger("exotic.db")
 _CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
-          "EC036": 409, "EC037": 409, "EC040": 422}
+          "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422}
 
 
 class DbError(Exception):
@@ -215,5 +215,6 @@ def notify_queue() -> list[dict]:
     return _call("SELECT * FROM notify_queue()")
 
 
-def notify_mark(match_id: int, kind: str, status: str) -> None:
-    _call("SELECT notify_mark(%s, %s, %s)", (match_id, kind, status))
+def notify_mark(match_id: int, kind: str, status: str, fp: str | None) -> None:
+    """Отметка пишется, только если сообщение всё ещё о том же (fp — отпечаток из очереди)."""
+    _call("SELECT notify_mark(%s, %s, %s, %s)", (match_id, kind, status, fp))

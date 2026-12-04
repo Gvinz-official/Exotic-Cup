@@ -37,8 +37,8 @@ BEGIN
   SELECT * INTO q FROM notify_queue() WHERE match_id = m;
   ASSERT q.time_sent IS NULL AND q.reminder_sent IS NULL, 'both pending';
   ASSERT q.cap_a IS NOT NULL AND q.cap_b IS NOT NULL AND q.match_no = 1, 'captains and number';
-  PERFORM notify_mark(m, 'time', 'ok');
-  PERFORM notify_mark(m, 'reminder', 'ok');
+  PERFORM notify_mark(m, 'time', 'ok', q.fp_time);
+  PERFORM notify_mark(m, 'reminder', 'ok', q.fp_time);
   ASSERT NOT EXISTS (SELECT 1 FROM notify_queue() WHERE match_id = m), 'nothing pending';
   -- перенос: новое сообщение о времени и новое напоминание
   PERFORM match_schedule(m, now() + interval '2 days');
@@ -57,11 +57,17 @@ BEGIN
   PERFORM match_lobby(m, '325554', NULL, NULL);
   SELECT * INTO q FROM notify_queue() WHERE match_id = m;
   ASSERT q.lobby_code = '325554' AND q.referee IS NULL AND q.lobby_sent IS NULL, 'lobby pending';
-  PERFORM notify_mark(m, 'lobby', 'fail');
+  PERFORM notify_mark(m, 'lobby', 'fail', q.fp_lobby);
   ASSERT NOT EXISTS (SELECT 1 FROM notify_queue() WHERE match_id = m), 'fail is final';
   PERFORM match_resend(m, 'lobby');
-  ASSERT (SELECT lobby_sent FROM notify_queue() WHERE match_id = m) IS NULL, 'resend re-queues';
-  PERFORM notify_mark(m, 'lobby', 'ok');
+  SELECT * INTO q FROM notify_queue() WHERE match_id = m;
+  ASSERT q.lobby_sent IS NULL, 'resend re-queues';
+  -- админ сменил код, пока шла отправка: старая отметка не должна закрыть новый код
+  PERFORM match_lobby(m, '777777', 'Тимур', NULL);
+  PERFORM notify_mark(m, 'lobby', 'ok', q.fp_lobby);
+  ASSERT (SELECT lobby_sent FROM notify_queue() WHERE match_id = m) IS NULL, 'stale mark ignored';
+  SELECT * INTO q FROM notify_queue() WHERE match_id = m;
+  PERFORM notify_mark(m, 'lobby', 'ok', q.fp_lobby);
 END $$;
 
 -- 3. тех. победа → результат в очереди с пометкой; отмена после отправки → «отменён»
@@ -72,14 +78,20 @@ BEGIN
   PERFORM match_win(m.id, m.team_b, true);
   SELECT * INTO q FROM notify_queue() WHERE match_id = m.id;
   ASSERT q.technical AND q.winner_name IS NOT NULL AND q.result_sent IS NULL, 'tech result pending';
-  PERFORM notify_mark(m.id, 'result', 'ok');
+  PERFORM notify_mark(m.id, 'result', 'ok', q.fp_result);
   PERFORM match_undo(m.id);
   SELECT * INTO q FROM notify_queue() WHERE match_id = m.id;
   ASSERT q.result_sent = 'undo' AND NOT q.technical, 'cancel pending';
-  PERFORM notify_mark(m.id, 'cancel', 'ok');
+  PERFORM notify_mark(m.id, 'cancel', 'ok', q.fp_cancel);
   ASSERT (SELECT result_sent FROM matches WHERE id = m.id) IS NULL, 'cancel clears';
   PERFORM match_win(m.id, m.team_a);
 END $$;
+
+-- 3b. время в прошлом и сыгранному матчу назначить нельзя
+SELECT pg_temp.expect_err($q$SELECT match_schedule((SELECT id FROM matches WHERE round = 1 AND slot = 0), now() - interval '1 hour')$q$, 'EC041');
+SELECT pg_temp.expect_err($q$SELECT match_schedule((SELECT id FROM matches WHERE round = 1 AND slot = 1), now() + interval '1 day')$q$, 'EC033');
+SELECT pg_temp.expect_err($q$SELECT match_lobby((SELECT id FROM matches WHERE round = 1 AND slot = 1), '1', NULL, NULL)$q$, 'EC033');
+SELECT pg_temp.expect_err($q$SELECT match_lobby((SELECT id FROM matches WHERE round = 1 AND slot = 0), '1', NULL, now() - interval '1 day')$q$, 'EC041');
 
 -- 4. нельзя отменить результат, если следующему матчу уже назначено время
 DO $$

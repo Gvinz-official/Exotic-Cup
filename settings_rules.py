@@ -23,6 +23,7 @@ def normalize_youtube(value: str | None) -> str:
     if not v:
         return ""
     u = urlparse(v)
-    if u.scheme != "https" or u.hostname not in _YOUTUBE_HOSTS or len(v) > 200:
+    if (u.scheme != "https" or u.hostname not in _YOUTUBE_HOSTS or len(v) > 200
+            or "\\" in v or u.username is not None or u.password is not None):
         raise ValueError("YouTube: ссылка вида https://youtube.com/@канал")
     return v

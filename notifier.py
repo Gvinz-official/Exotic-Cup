@@ -39,8 +39,8 @@ def due_items(rows: list[dict], now: datetime) -> list[Item]:
             items.append(Item(max(now, r.get("lobby_at") or now), "lobby", r))
         if r.get("result_sent") == "undo":
             items.append(Item(now, "cancel", r))
-        elif r.get("winner_name") and r.get("result_sent") is None:
-            items.append(Item(now, "result", r))
+        if r.get("winner_name") and r.get("result_sent") in (None, "undo"):
+            items.append(Item(now, "result", r))  # после «отменён» — новый итог в том же проходе
     return sorted(items, key=lambda i: (i.due, _ORDER[i.kind]))
 
 
@@ -71,43 +71,68 @@ def render(kind: str, r: dict) -> str:
     raise ValueError(kind)
 
 
+_FP = {"time": "fp_time", "reminder": "fp_time", "lobby": "fp_lobby", "result": "fp_result",
+       "cancel": "fp_cancel"}
+
+
 class Notifier:
     def __init__(self, store, send, clock=lambda: datetime.now(timezone.utc), max_sleep: float = 6 * 3600):
         self.store, self.send, self.clock, self.max_sleep = store, send, clock, max_sleep
         self._wake = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def poke(self) -> None:
-        """Вызывается после любого изменения сетки/расписания — пересчитать ближайшее событие."""
-        self._wake.set()
+        """Вызывается после изменения сетки/расписания (из потоков FastAPI) — пересчитать события."""
+        if self._loop is not None and self._loop.is_running():
+            self._loop.call_soon_threadsafe(self._wake.set)
+        else:
+            self._wake.set()
+
+    def backoff(self, failures: int) -> float:
+        """При повторяющейся ошибке не будить базу каждую минуту: 1, 2, 4… минут до max_sleep."""
+        return min(self.max_sleep, 60.0 * 2 ** (failures - 1))
 
     def process(self) -> datetime | None:
         """Отправить всё, чей срок пришёл. Вернуть время следующего события или None."""
         now = self.clock()
         upcoming = None
+        handled = False
         for item in due_items(self.store.notify_queue(), now):
             if item.due > now:
                 upcoming = item.due if upcoming is None else min(upcoming, item.due)
                 continue
             r = item.row
+            handled = True
             if item.kind == "reminder_skip":
-                self.store.notify_mark(r["match_id"], "reminder", "skip")
+                self.store.notify_mark(r["match_id"], "reminder", "skip", r.get("fp_time"))
                 continue
             text = render(item.kind, r)
             results = [self.send(chat, text) for chat in (r["cap_a"], r["cap_b"]) if chat]
             status = "ok" if results and all(results) else "fail"
-            self.store.notify_mark(r["match_id"], item.kind, status)
+            self.store.notify_mark(r["match_id"], item.kind, status, r.get(_FP[item.kind]))
             if status == "fail":
                 log.warning("Матч #%s: «%s» доставлено не всем капитанам", r["match_no"], item.kind)
-        return upcoming
+        # что-то отправили — сразу ещё один проход (новый итог после «отменён», свежие данные)
+        return now if handled else upcoming
 
     async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        failures = 0
+        reruns = 0
         while True:
             self._wake.clear()
             try:
+                before = self.clock()
                 upcoming = await asyncio.to_thread(self.process)
+                failures = 0
+                # защита от шквала: не больше 3 немедленных повторов подряд
+                reruns = reruns + 1 if upcoming is not None and upcoming <= before else 0
+                if reruns > 3:
+                    upcoming, reruns = self.clock() + timedelta(minutes=1), 0
             except Exception:
-                log.exception("Уведомления: ошибка, повтор через минуту")
-                upcoming = self.clock() + timedelta(minutes=1)
+                failures += 1
+                log.exception("Уведомления: ошибка, повтор через %d с", self.backoff(failures))
+                upcoming = self.clock() + timedelta(seconds=self.backoff(failures))
             wait = self.max_sleep
             if upcoming is not None:
                 wait = min(wait, max(1.0, (upcoming - self.clock()).total_seconds()))

@@ -16,6 +16,8 @@ def parse_local(value: str | None) -> datetime | None:
     if not value:
         return None
     dt = datetime.fromisoformat(value)
+    if not 2000 <= dt.year <= 2100:
+        raise ValueError("date out of range")
     return dt.replace(tzinfo=TASHKENT) if dt.tzinfo is None else dt
 
 
