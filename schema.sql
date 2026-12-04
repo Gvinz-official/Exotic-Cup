@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS matches (
     UNIQUE (round, slot),
     CHECK (winner IS NULL OR winner = team_a OR winner = team_b)
 );
+-- Расписание матча и статусы доставки уведомлений: NULL — ждёт, ok/fail/skip, для результата ещё undo.
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS starts_at     timestamptz;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS lobby_code    text CHECK (char_length(lobby_code) <= 64);
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS referee       text CHECK (char_length(referee) <= 60);
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS lobby_at      timestamptz;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS technical     boolean NOT NULL DEFAULT false;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS time_sent     text;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminder_sent text;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS lobby_sent    text;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS result_sent   text;
+INSERT INTO settings (key, value) VALUES ('tg_channel', ''), ('youtube_url', '') ON CONFLICT (key) DO NOTHING;
 
 -- Регистрация: одна транзакция под блокировкой, поэтому две заявки
 -- на последнее место не пройдут обе.
@@ -500,7 +511,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     ORDER BY m.round, m.slot;
 $$;
 
-CREATE OR REPLACE FUNCTION match_win(p_match bigint, p_team bigint) RETURNS void
+DROP FUNCTION IF EXISTS match_win(bigint, bigint);
+CREATE OR REPLACE FUNCTION match_win(p_match bigint, p_team bigint, p_technical boolean DEFAULT false)
+RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE m matches;
 BEGIN
@@ -518,7 +531,10 @@ BEGIN
     IF p_team IS DISTINCT FROM m.team_a AND p_team IS DISTINCT FROM m.team_b THEN
         RAISE EXCEPTION 'Этой команды нет в матче' USING ERRCODE = 'EC033';
     END IF;
-    UPDATE matches SET winner = p_team WHERE id = p_match;
+    -- если «отменён» ещё не ушёл, капитаны получат сначала его, потом новый результат
+    UPDATE matches SET winner = p_team, technical = COALESCE(p_technical, false),
+                       result_sent = CASE WHEN result_sent = 'undo' THEN 'undo' ELSE NULL END
+    WHERE id = p_match;
     PERFORM _feed_next(m.round, m.slot, p_team);
 END $$;
 
@@ -538,7 +554,12 @@ BEGIN
     IF FOUND AND nxt.winner IS NOT NULL THEN
         RAISE EXCEPTION 'Следующий матч уже сыгран — сначала отмените его' USING ERRCODE = 'EC034';
     END IF;
-    UPDATE matches SET winner = NULL WHERE id = p_match;
+    IF FOUND AND (nxt.starts_at IS NOT NULL OR nxt.lobby_code IS NOT NULL) THEN
+        RAISE EXCEPTION 'Следующему матчу уже назначены время или лобби — сначала снимите их' USING ERRCODE = 'EC034';
+    END IF;
+    UPDATE matches SET winner = NULL, technical = false,
+                       result_sent = CASE WHEN result_sent IN ('ok', 'undo') THEN 'undo' ELSE NULL END
+    WHERE id = p_match;
     PERFORM _feed_next(m.round, m.slot, NULL);
 END $$;
 
@@ -558,7 +579,143 @@ REVOKE ALL ON matches FROM PUBLIC;
 REVOKE ALL ON SEQUENCE matches_id_seq FROM PUBLIC;
 REVOKE ALL ON FUNCTION _bracket_state(), _feed_next(int, int, bigint), bracket_state(),
     tournament_info(), set_registration(boolean), bracket_build(), bracket_lock(text), bracket_get(),
-    match_win(bigint, bigint), match_undo(bigint), registrations_by_day(int) FROM PUBLIC;
+    match_undo(bigint), registrations_by_day(int) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bracket_state(), tournament_info(), set_registration(boolean),
-    bracket_build(), bracket_lock(text), bracket_get(), match_win(bigint, bigint), match_undo(bigint),
+    bracket_build(), bracket_lock(text), bracket_get(), match_undo(bigint),
     registrations_by_day(int) TO exotic_app;
+
+
+-- =====================================================================
+-- Каналы для подписки, расписание матчей, лобби и очередь уведомлений капитанам.
+-- EC040 неизвестная настройка.
+-- =====================================================================
+
+CREATE OR REPLACE FUNCTION get_settings() RETURNS TABLE (tg_channel text, youtube_url text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT COALESCE((SELECT value FROM settings WHERE key = 'tg_channel'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'youtube_url'), '');
+$$;
+
+CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF p_key NOT IN ('tg_channel', 'youtube_url') THEN
+        RAISE EXCEPTION 'Неизвестная настройка' USING ERRCODE = 'EC040';
+    END IF;
+    INSERT INTO settings (key, value) VALUES (p_key, left(COALESCE(p_value, ''), 200))
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+END $$;
+
+CREATE OR REPLACE FUNCTION _require_ready_match(p_match bigint) RETURNS matches
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE m matches;
+BEGIN
+    IF _bracket_state() <> 'locked' THEN
+        RAISE EXCEPTION 'Сначала закрепите сетку' USING ERRCODE = 'EC036';
+    END IF;
+    SELECT * INTO m FROM matches WHERE id = p_match;
+    IF NOT FOUND OR m.team_a IS NULL OR m.team_b IS NULL THEN
+        RAISE EXCEPTION 'В матче ещё нет обеих команд' USING ERRCODE = 'EC033';
+    END IF;
+    RETURN m;
+END $$;
+
+-- Назначить (или снять, p_starts = NULL) время матча. Перенос шлёт новое время и новое напоминание.
+CREATE OR REPLACE FUNCTION match_schedule(p_match bigint, p_starts timestamptz) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    PERFORM _require_ready_match(p_match);
+    UPDATE matches SET starts_at = p_starts,
+        time_sent = NULL,
+        reminder_sent = CASE WHEN p_starts IS NULL OR p_starts - now() < interval '65 minutes'
+                             THEN 'skip' ELSE NULL END
+    WHERE id = p_match;
+END $$;
+
+-- Код лобби (NULL — снять), судья необязателен, p_at — когда отправить (NULL — сразу).
+CREATE OR REPLACE FUNCTION match_lobby(p_match bigint, p_code text, p_referee text, p_at timestamptz)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    PERFORM _require_ready_match(p_match);
+    UPDATE matches SET lobby_code = NULLIF(btrim(p_code), ''), referee = NULLIF(btrim(p_referee), ''),
+                       lobby_at = p_at, lobby_sent = NULL
+    WHERE id = p_match;
+END $$;
+
+-- Повторить отправку (после «не доставлено»).
+CREATE OR REPLACE FUNCTION match_resend(p_match bigint, p_kind text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE matches SET
+        time_sent   = CASE WHEN p_kind = 'time'   THEN NULL ELSE time_sent END,
+        lobby_sent  = CASE WHEN p_kind = 'lobby'  THEN NULL ELSE lobby_sent END,
+        result_sent = CASE WHEN p_kind = 'result' AND winner IS NOT NULL THEN NULL ELSE result_sent END
+    WHERE id = p_match;
+$$;
+
+-- Матчи, по которым есть что отправить. Номер матча — порядок в сетке.
+CREATE OR REPLACE FUNCTION notify_queue()
+RETURNS TABLE (match_id bigint, match_no int, round int, total_rounds int,
+               team_a_name text, team_b_name text, cap_a bigint, cap_b bigint,
+               winner_name text, technical boolean, starts_at timestamptz,
+               lobby_code text, referee text, lobby_at timestamptz,
+               time_sent text, reminder_sent text, lobby_sent text, result_sent text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    WITH numbered AS (
+        SELECT m.*, (row_number() OVER (ORDER BY m.round, m.slot))::int AS no,
+               (SELECT max(x.round) FROM matches x)::int AS total
+        FROM matches m
+    )
+    SELECT n.id, n.no, n.round, n.total, a.team_name, b.team_name, a.tg_id, b.tg_id,
+           w.team_name, n.technical, n.starts_at, n.lobby_code, n.referee, n.lobby_at,
+           n.time_sent, n.reminder_sent, n.lobby_sent, n.result_sent
+    FROM numbered n
+    JOIN teams a ON a.id = n.team_a
+    JOIN teams b ON b.id = n.team_b
+    LEFT JOIN teams w ON w.id = n.winner
+    WHERE _bracket_state() = 'locked' AND (
+          (n.starts_at IS NOT NULL AND n.time_sent IS NULL)
+       OR (n.starts_at IS NOT NULL AND n.reminder_sent IS NULL)
+       OR (n.lobby_code IS NOT NULL AND n.lobby_sent IS NULL)
+       OR (n.winner IS NOT NULL AND n.result_sent IS NULL)
+       OR n.result_sent = 'undo')
+    ORDER BY n.round, n.slot;
+$$;
+
+CREATE OR REPLACE FUNCTION notify_mark(p_match bigint, p_kind text, p_status text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE matches SET
+        time_sent     = CASE WHEN p_kind = 'time'     THEN p_status ELSE time_sent END,
+        reminder_sent = CASE WHEN p_kind = 'reminder' THEN p_status ELSE reminder_sent END,
+        lobby_sent    = CASE WHEN p_kind = 'lobby'    THEN p_status ELSE lobby_sent END,
+        result_sent   = CASE WHEN p_kind = 'result'   THEN p_status
+                             WHEN p_kind = 'cancel'   THEN NULL ELSE result_sent END
+    WHERE id = p_match;
+$$;
+
+-- Полная сетка для админки и страниц: расписание, ТП, статусы доставки.
+CREATE OR REPLACE FUNCTION bracket_full()
+RETURNS TABLE (id bigint, round int, slot int, team_a bigint, team_a_name text,
+               team_b bigint, team_b_name text, winner bigint, technical boolean,
+               starts_at timestamptz, lobby_code text, referee text, lobby_at timestamptz,
+               time_sent text, reminder_sent text, lobby_sent text, result_sent text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT m.id, m.round, m.slot, m.team_a, a.team_name, m.team_b, b.team_name, m.winner,
+           m.technical, m.starts_at, m.lobby_code, m.referee, m.lobby_at,
+           m.time_sent, m.reminder_sent, m.lobby_sent, m.result_sent
+    FROM matches m
+    LEFT JOIN teams a ON a.id = m.team_a
+    LEFT JOIN teams b ON b.id = m.team_b
+    ORDER BY m.round, m.slot;
+$$;
+
+REVOKE ALL ON FUNCTION get_settings(), set_setting(text, text), _require_ready_match(bigint),
+    match_schedule(bigint, timestamptz), match_lobby(bigint, text, text, timestamptz),
+    match_resend(bigint, text), notify_queue(), notify_mark(bigint, text, text), bracket_full(),
+    match_win(bigint, bigint, boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_settings(), set_setting(text, text),
+    match_schedule(bigint, timestamptz), match_lobby(bigint, text, text, timestamptz),
+    match_resend(bigint, text), notify_queue(), notify_mark(bigint, text, text), bracket_full(),
+    match_win(bigint, bigint, boolean) TO exotic_app;
