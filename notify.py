@@ -2,6 +2,7 @@
 import json
 import logging
 import re
+import urllib.error
 import urllib.request
 
 log = logging.getLogger("exotic.notify")
@@ -40,3 +41,56 @@ def send_code(bot_token: str, chat_id: int, code: str, purpose: str) -> bool:
     except Exception:
         log.warning("Не удалось отправить код в чат %s", chat_id)
         return False
+
+
+def _api(bot_token: str, method: str, params: dict) -> dict:
+    """Вызов Bot API. Ошибки Telegram возвращаются как {'ok': False, 'description': ...}."""
+    req = urllib.request.Request(f"https://api.telegram.org/bot{bot_token}/{method}",
+                                 json.dumps(params).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as exc:
+        try:
+            return json.loads(exc.read().decode())
+        except Exception:
+            return {"ok": False, "description": f"HTTP {exc.code}"}
+    except Exception as exc:
+        return {"ok": False, "description": type(exc).__name__}
+
+
+def send_text(bot_token: str, chat_id: int, text: str) -> bool:
+    """Обычный текст без разметки — названия команд выводятся как есть."""
+    res = _api(bot_token, "sendMessage", {"chat_id": chat_id, "text": text,
+                                          "disable_web_page_preview": True})
+    if not res.get("ok"):
+        log.warning("Не удалось написать в чат %s: %s", chat_id, res.get("description"))
+    return bool(res.get("ok"))
+
+
+def channel_member(bot_token: str, channel: str, user_id: int) -> bool | None:
+    """True — подписан, False — нет, None — проверить нельзя (бот не админ, сбой Telegram)."""
+    res = _api(bot_token, "getChatMember", {"chat_id": channel, "user_id": user_id})
+    if not res.get("ok"):
+        log.warning("Проверка подписки на %s недоступна: %s", channel, res.get("description"))
+        return None
+    member = res["result"]
+    status = member.get("status")
+    if status in ("creator", "administrator", "member"):
+        return True
+    if status == "restricted":
+        return bool(member.get("is_member"))
+    return False
+
+
+def bot_channel_problem(bot_token: str, channel: str) -> str | None:
+    """None, если бот — администратор канала; иначе понятная причина."""
+    me = _api(bot_token, "getMe", {})
+    if not me.get("ok"):
+        return "Не удалось связаться с ботом, попробуйте позже"
+    res = _api(bot_token, "getChatMember", {"chat_id": channel, "user_id": me["result"]["id"]})
+    if not res.get("ok"):
+        return f"Канал {channel} не найден или бот в нём не состоит"
+    if res["result"].get("status") not in ("administrator", "creator"):
+        return f"Сделайте бота администратором канала {channel}, иначе он не сможет проверять подписку"
+    return None

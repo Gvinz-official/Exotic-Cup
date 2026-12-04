@@ -1,0 +1,175 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import notify
+from notifier import Notifier, due_items, fmt_time, render
+from settings_rules import normalize_channel, normalize_youtube
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)  # 17:00 по Ташкенту
+
+
+def row(**kw):
+    base = dict(match_id=7, match_no=3, round=1, total_rounds=3, team_a_name="<b>Alpha</b>",
+                team_b_name="Beta", cap_a=111, cap_b=222, winner_name=None, technical=False,
+                starts_at=None, lobby_code=None, referee=None, lobby_at=None,
+                time_sent="ok", reminder_sent="ok", lobby_sent=None, result_sent=None)
+    base.update(kw)
+    return base
+
+
+def kinds(items):
+    return [(i.kind, i.due) for i in items]
+
+
+def test_time_and_reminder_due():
+    start = NOW + timedelta(hours=3)
+    items = due_items([row(starts_at=start, time_sent=None, reminder_sent=None)], NOW)
+    assert kinds(items) == [("time", NOW), ("reminder", start - timedelta(hours=1))]
+
+
+def test_sent_failed_skipped_never_repeat():
+    start = NOW + timedelta(hours=3)
+    for status in ("ok", "fail", "skip"):
+        assert due_items([row(starts_at=start, time_sent=status, reminder_sent=status)], NOW) == []
+
+
+def test_reminder_after_start_is_skipped():
+    items = due_items([row(starts_at=NOW - timedelta(minutes=5), reminder_sent=None)], NOW)
+    assert kinds(items) == [("reminder_skip", NOW)]
+
+
+def test_lobby_now_or_scheduled():
+    assert kinds(due_items([row(lobby_code="1", lobby_at=None)], NOW)) == [("lobby", NOW)]
+    later = NOW + timedelta(minutes=30)
+    assert kinds(due_items([row(lobby_code="1", lobby_at=later)], NOW)) == [("lobby", later)]
+
+
+def test_cancel_goes_before_new_result():
+    items = due_items([row(winner_name="Beta", result_sent="undo")], NOW)
+    assert [i.kind for i in items] == ["cancel"]
+    items = due_items([row(winner_name="Beta", result_sent=None)], NOW)
+    assert [i.kind for i in items] == ["result"]
+
+
+def test_fmt_time_tashkent():
+    assert fmt_time(datetime(2026, 12, 5, 16, 40, tzinfo=UTC)) == "5 декабря, 21:40"
+
+
+def test_render_texts_plain_and_specific():
+    r = row(starts_at=datetime(2026, 12, 5, 16, 40, tzinfo=UTC), lobby_code="325554", referee=None,
+            winner_name="Beta", technical=True)
+    t = render("time", r)
+    assert "Матч #3" in t and "<b>Alpha</b> vs Beta" in t and "5 декабря, 21:40" in t and "1/4 финала" in t
+    assert "час" in render("reminder", r)
+    lob = render("lobby", r)
+    assert "325554" in lob and "Судья" not in lob
+    assert "Судья: Тимур" in render("lobby", {**r, "referee": "Тимур"})
+    assert "Техническ" in render("result", r) and "Beta" in render("result", r)
+    assert "Beta" in render("result", {**r, "technical": False}) and "Техническ" not in render("result", {**r, "technical": False})
+    assert "чемпион" in render("result", {**r, "round": 3, "technical": False}).lower()
+    assert "отмен" in render("cancel", r).lower()
+
+
+class FakeStore:
+    def __init__(self, rows):
+        self.rows, self.marks = rows, []
+
+    def notify_queue(self):
+        return [r for r in self.rows if not any(m[0] == r["match_id"] for m in self.marks)]
+
+    def notify_mark(self, match_id, kind, status):
+        self.marks.append((match_id, kind, status))
+
+
+def test_notifier_sends_to_both_captains_and_marks():
+    sent = []
+    store = FakeStore([row(lobby_code="999")])
+    n = Notifier(store, lambda chat, text: sent.append((chat, text)) or True, clock=lambda: NOW)
+    nxt = n.process()
+    assert [c for c, _ in sent] == [111, 222]
+    assert store.marks == [(7, "lobby", "ok")]
+    assert nxt is None
+
+
+def test_notifier_marks_fail_when_any_captain_unreachable():
+    store = FakeStore([row(lobby_code="999")])
+    n = Notifier(store, lambda chat, text: chat != 222, clock=lambda: NOW)
+    n.process()
+    assert store.marks == [(7, "lobby", "fail")]
+
+
+def test_notifier_returns_next_wake_and_skips_future():
+    later = NOW + timedelta(hours=2)
+    store = FakeStore([row(lobby_code="1", lobby_at=later)])
+    n = Notifier(store, lambda *a: True, clock=lambda: NOW)
+    assert n.process() == later and store.marks == []
+
+
+def test_notifier_run_wakes_on_poke():
+    calls = []
+
+    class S(FakeStore):
+        def notify_queue(self):
+            calls.append(1)
+            return []
+
+    async def scenario():
+        n = Notifier(S([]), lambda *a: True, clock=lambda: NOW, max_sleep=3600)
+        task = asyncio.create_task(n.run())
+        await asyncio.sleep(0.05)
+        n.poke()
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert len(calls) == 2
+
+
+def test_channel_member_statuses(monkeypatch):
+    replies = {}
+    monkeypatch.setattr(notify, "_api", lambda token, method, params: replies[method])
+    for status, expected in (("member", True), ("administrator", True), ("creator", True),
+                             ("left", False), ("kicked", False)):
+        replies["getChatMember"] = {"ok": True, "result": {"status": status}}
+        assert notify.channel_member("t", "@c", 1) is expected
+    replies["getChatMember"] = {"ok": True, "result": {"status": "restricted", "is_member": False}}
+    assert notify.channel_member("t", "@c", 1) is False
+    replies["getChatMember"] = {"ok": False, "description": "member list is inaccessible"}
+    assert notify.channel_member("t", "@c", 1) is None
+
+
+def test_bot_admin_check(monkeypatch):
+    replies = {"getMe": {"ok": True, "result": {"id": 42}}}
+    monkeypatch.setattr(notify, "_api", lambda token, method, params: replies[method])
+    replies["getChatMember"] = {"ok": True, "result": {"status": "administrator"}}
+    assert notify.bot_channel_problem("t", "@c") is None
+    replies["getChatMember"] = {"ok": True, "result": {"status": "left"}}
+    assert "администратор" in notify.bot_channel_problem("t", "@c")
+    replies["getChatMember"] = {"ok": False, "description": "chat not found"}
+    assert "не найден" in notify.bot_channel_problem("t", "@c")
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("@exotic_cup", "@exotic_cup"), ("exotic_cup", "@exotic_cup"), ("https://t.me/exotic_cup", "@exotic_cup"),
+    ("t.me/exotic_cup/", "@exotic_cup"), ("  ", ""), ("", "")])
+def test_normalize_channel(raw, expected):
+    assert normalize_channel(raw) == expected
+
+
+@pytest.mark.parametrize("bad", ["@ab", "https://t.me/+invitehash", "javascript:alert(1)", "@имя_канала"])
+def test_normalize_channel_rejects(bad):
+    with pytest.raises(ValueError):
+        normalize_channel(bad)
+
+
+def test_normalize_youtube():
+    assert normalize_youtube("https://youtube.com/@exotic") == "https://youtube.com/@exotic"
+    assert normalize_youtube("https://www.youtube.com/channel/UC1") == "https://www.youtube.com/channel/UC1"
+    assert normalize_youtube("https://youtu.be/x") == "https://youtu.be/x"
+    assert normalize_youtube("") == ""
+    for bad in ("http://youtube.com/@x", "https://evil.com/youtube.com", "javascript:alert(1)", "https://youtube.com.evil.io/x"):
+        with pytest.raises(ValueError):
+            normalize_youtube(bad)
