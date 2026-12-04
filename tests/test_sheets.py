@@ -170,3 +170,10 @@ def test_sheets_remembers_last_error_reason():
     s = Sheets(None, None, "x", connect=connect, retry_after=0)
     assert s.resync([]) is False
     assert "SHEET_ID" in s.last_error
+
+
+def test_styling_never_renames_the_sheet():
+    # переименование листа делало закешированный ws.title устаревшим → «Unable to parse range: 'Лист1'»
+    import json
+    reqs = style_requests(sid=0, band_ids=[], rows=1000)
+    assert '"title"' not in json.dumps(reqs)

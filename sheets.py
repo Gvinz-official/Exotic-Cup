@@ -147,9 +147,9 @@ def style_requests(sid: int, band_ids: list[int], rows: int) -> list[dict]:
     requests = [{"deleteBanding": {"bandedRangeId": b}} for b in band_ids]
     requests += [
         {"updateSheetProperties": {
-            "properties": {"sheetId": sid, "title": "Команды",
+            "properties": {"sheetId": sid,
                            "gridProperties": {"frozenRowCount": 1, "frozenColumnCount": 3}},
-            "fields": "title,gridProperties.frozenRowCount,gridProperties.frozenColumnCount"}},
+            "fields": "gridProperties.frozenRowCount,gridProperties.frozenColumnCount"}},
         {"repeatCell": {"range": header, "cell": {"userEnteredFormat": {
             "backgroundColor": _rgb("#0B1430"),
             "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE",
