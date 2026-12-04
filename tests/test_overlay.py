@@ -29,3 +29,36 @@ def test_key_check():
     assert not key_ok("", {"x-overlay-key": ""})            # ключ не задан — выключено
     assert not key_ok("short", {"x-overlay-key": "short"})  # слабый ключ — выключено
     assert not key_ok(good, {"x-overlay-key": "ж" * 32})
+
+
+from datetime import datetime, timezone
+
+from overlay import matches_payload
+
+
+def _m(i, rnd, slot, a, b, w=None, starts=None):
+    return {"id": i, "round": rnd, "slot": slot, "team_a": a, "team_b": b, "winner": w,
+            "team_a_name": None, "team_b_name": None, "technical": False, "starts_at": starts}
+
+
+TEAMS2 = TEAMS + [{"id": 6, "place": 2, "team_name": "Snow Owls", "captain": "cap2",
+                   "players": {"main": [{"lane": "exp", "nick": "Owl1", "game_id": "9"}], "subs": []}},
+                  {"id": 7, "place": 3, "team_name": "Ice Kings", "captain": "cap3",
+                   "players": {"main": [{"lane": "exp", "nick": "King1", "game_id": "9"}], "subs": []}}]
+
+
+def test_matches_payload_lists_only_ready_pairs_in_time_order():
+    t = datetime(2026, 12, 5, 16, 40, tzinfo=timezone.utc)
+    rows = [_m(1, 1, 0, 5, 6, w=5), _m(2, 1, 1, 7, None, w=7),           # сыгран и пропуск — не готовы
+            _m(3, 2, 0, 5, 7, starts=t)]
+    p = matches_payload(rows, TEAMS2, "locked")
+    assert p["state"] == "locked" and len(p["matches"]) == 1
+    m = p["matches"][0]
+    assert m["no"] == 3 and m["round"] == "Финал" and m["starts"] == "5 декабря, 21:40"
+    assert m["blue"]["name"] == "Negri" and m["red"]["name"] == "Ice Kings"
+    assert m["blue"]["players"][0] == {"lane": "exp", "lane_name": "Опыт", "nick": "goblin"}
+    assert "12345" not in str(p) and "@amirjon" not in str(p)
+
+
+def test_matches_payload_empty_unless_locked():
+    assert matches_payload([_m(1, 1, 0, 5, 6)], TEAMS2, "draft") == {"state": "draft", "matches": []}

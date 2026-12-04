@@ -209,6 +209,14 @@ $env:WEBAPP_URL="https://<ваш-сервис>.onrender.com"; $env:BOT_TOKEN="<�
   "players": [{"lane": "exp", "lane_name": "Опыт", "nick": "goblin"}, …], "subs": [{"nick": "bench"}]}]}
 ```
 
+`GET /api/overlay/matches` (тот же ключ) — готовые к игре пары закреплённой сетки: обе команды известны, победителя нет. Сначала матчи с назначенным временем, по времени. Синие — первая команда пары, красные — вторая.
+
+```json
+{"state": "locked", "matches": [{"no": 5, "round": "Полуфинал", "starts": "5 декабря, 21:40",
+  "blue": {"place": 1, "name": "Negri", "captain": "goblin", "players": […], "subs": []},
+  "red":  {"place": 4, "name": "Ice Kings", …}}]}
+```
+
 ## Локальный запуск
 
 ```bash

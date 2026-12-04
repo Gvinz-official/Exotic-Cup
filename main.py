@@ -95,6 +95,7 @@ def clear_public_caches() -> None:
     bracket_cache.clear()
     settings_cache.clear()
     overlay_cache.clear()
+    overlay_matches_cache.clear()
     notifier.poke()
 
 
@@ -217,6 +218,24 @@ def overlay_teams(request: Request):
     if not overlay.key_ok(OVERLAY_KEY, request.headers):
         return JSONResponse({"detail": "Нужен ключ оверлея"}, status_code=401, headers=_OVERLAY_CORS)
     data = overlay_cache.get(lambda: overlay.overlay_payload(db.list_teams()))
+    return JSONResponse(data, headers=_OVERLAY_CORS)
+
+
+overlay_matches_cache = TTLCache(30)
+
+
+@app.options("/api/overlay/matches")
+def overlay_matches_preflight():
+    return Response(status_code=204, headers=_OVERLAY_CORS)
+
+
+@app.get("/api/overlay/matches")
+def overlay_matches(request: Request):
+    """Готовые пары из закреплённой сетки для оверлея (тот же ключ OVERLAY_KEY)."""
+    if not overlay.key_ok(OVERLAY_KEY, request.headers):
+        return JSONResponse({"detail": "Нужен ключ оверлея"}, status_code=401, headers=_OVERLAY_CORS)
+    data = overlay_matches_cache.get(lambda: overlay.matches_payload(
+        db.bracket_rows(), db.list_teams(), db.info()["bracket_state"]))
     return JSONResponse(data, headers=_OVERLAY_CORS)
 
 
