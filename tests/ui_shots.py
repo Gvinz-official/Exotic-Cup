@@ -47,9 +47,18 @@ def handler(route, request):
     if path == "/panel-test/api/bracket":
         return route.fulfill(json={"state": "locked", "champion": None, "rounds": [
             {"title": "Полуфинал", "matches": [
-                {"id": 1, "a": {"id": 10, "name": "Dawn Breakers"}, "b": {"id": 11, "name": "Frost Wolves"}, "winner": None, "bye": False},
-                {"id": 2, "a": {"id": 12, "name": "Snow Owls"}, "b": {"id": 13, "name": "Ice Kings"}, "winner": "b", "bye": False}]},
-            {"title": "Финал", "matches": [{"id": 3, "a": None, "b": {"id": 13, "name": "Ice Kings"}, "winner": None, "bye": False}]}]})
+                {"id": 1, "no": 1, "a": {"id": 10, "name": "Dawn Breakers"}, "b": {"id": 11, "name": "Frost Wolves"}, "winner": None, "bye": False,
+                 "technical": False, "starts": "5 декабря, 21:40", "starts_input": "2026-12-05T21:40",
+                 "lobby": {"code": "325554", "referee": None, "at": "5 декабря, 21:30", "at_input": "2026-12-05T21:30"},
+                 "delivery": {"time": "ok", "reminder": None, "lobby": "fail", "result": None}},
+                {"id": 2, "no": 2, "a": {"id": 12, "name": "Snow Owls"}, "b": {"id": 13, "name": "Ice Kings"}, "winner": "b", "bye": False,
+                 "technical": True, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
+                 "delivery": {"time": None, "reminder": None, "lobby": None, "result": "ok"}}]},
+            {"title": "Финал", "matches": [{"id": 3, "no": 3, "a": None, "b": {"id": 13, "name": "Ice Kings"}, "winner": None, "bye": False,
+                 "technical": False, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
+                 "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]}]})
+    if path == "/panel-test/api/settings":
+        return route.fulfill(json={"tg_channel": "@exotic_cup", "youtube_url": "https://youtube.com/@exotic"})
     if path == "/panel-test/api/me":
         return route.fulfill(json=STATE["me"])
     if path == "/panel-test/api/admins":
@@ -60,6 +69,8 @@ def handler(route, request):
         return route.fulfill(json={"entries": [{"at": "03.12.2026 22:30", "actor": "boss", "action": "лимит команд", "details": "32 → 48"}]})
     if path == "/api/status":
         return route.fulfill(json=STATE["status"])
+    if path == "/api/check-sub":
+        return route.fulfill(json={"ok": False, "checked": True})
     if path == "/api/bracket":
         return route.fulfill(json=BRACKET)
     if path == "/api/register":
@@ -75,7 +86,8 @@ BRACKET = {"state": "locked", "champion": None, "rounds": [
         {"a": {"name": "<b>xss</b>"}, "b": None, "winner": "a", "bye": True}]},
     {"title": "Финал", "matches": [
         {"a": {"name": "Dawn Breakers"}, "b": {"name": "<b>xss</b>"}, "winner": None, "bye": False}]}]}
-STATE = {"status": {"taken": 12, "max_teams": 32, "open": True, "registration_open": True, "bracket_state": "none", "my_team": None},
+REQ = {"telegram": "@exotic_cup", "telegram_url": "https://t.me/exotic_cup", "youtube": "https://youtube.com/@exotic"}
+STATE = {"status": {"taken": 12, "max_teams": 32, "open": True, "registration_open": True, "bracket_state": "none", "my_team": None, "requirements": REQ},
          "me": {"id": 1, "login": "boss", "is_owner": True, "twofa": False, "tg_chat_id": None}}
 
 with sync_playwright() as pw:
@@ -92,7 +104,15 @@ with sync_playwright() as pw:
     pg = page(**mobile)
     pg.goto("http://ec.test/")
     pg.wait_for_timeout(300)
-    pg.screenshot(path=OUT / "1-home.png")
+    pg.screenshot(path=OUT / "1-home.png", full_page=True)
+    assert pg.is_disabled("#startBtn"), "start must wait for subscriptions"
+    pg.click("#tgCheck")
+    pg.wait_for_timeout(200)
+    assert pg.is_visible("#tgWarn")
+    pg.evaluate("document.getElementById('ytOpen').click()")
+    pg.click("#ytDone")
+    pg.screenshot(path=OUT / "1a-steps.png", full_page=True)
+    pg.evaluate("document.getElementById('startBtn').disabled = false")
     pg.click("#startBtn")
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "1b-form-top.png")
@@ -146,6 +166,13 @@ with sync_playwright() as pw:
     pg.click('[data-tab="bracket"]')
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "7b-admin-bracket.png", full_page=True)
+    pg.click("button:text-is(\"Лобби\")")
+    pg.wait_for_timeout(200)
+    pg.screenshot(path=OUT / "7c-lobby-dialog.png")
+    pg.click("#mdCancel")
+    pg.click('[data-tab="settings"]')
+    pg.wait_for_timeout(300)
+    pg.screenshot(path=OUT / "7d-settings.png")
     pg.click('[data-tab="teams"]')
     pg.wait_for_timeout(400)
     pg.screenshot(path=OUT / "7-admin.png", full_page=True)

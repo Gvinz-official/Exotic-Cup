@@ -90,6 +90,14 @@
   .match .foot { display: flex; justify-content: flex-end; padding: 4px 8px 6px; }
   .win-btn { background: none; border: 1px solid rgba(232,181,74,.55); color: var(--gold-hi); border-radius: 6px; padding: 4px 8px;
              font: 700 11px var(--body); cursor: pointer; white-space: nowrap; }
+  .mfoot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px 8px;
+           border-top: 1px solid rgba(120,180,255,.18); font-size: 12px; color: var(--muted); }
+  .mfoot .info { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .mfoot .info span { white-space: nowrap; }
+  .st-ok { color: #6EE7A8; } .st-fail { color: #FF9AAA; } .st-wait { color: var(--gold-hi); }
+  .tp-btn { border-color: rgba(224,67,91,.55); color: #FF9AAA; }
+  .match .no { font: 700 11px var(--body); color: var(--muted); padding: 6px 10px 0; }
+  .tpmark { font: 800 10.5px var(--body); color: #FF9AAA; border: 1px solid rgba(224,67,91,.5); border-radius: 5px; padding: 1px 5px; }
   .champ { display: flex; align-items: center; gap: 12px; margin: 6px 0 12px; font: 900 20px var(--display); }
 
   .grid2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-bottom: 16px; }
@@ -171,6 +179,7 @@
     <button class="tab" role="tab" data-tab="bracket" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6v4H3zm0 12h6v4H3zm12-6h6v4h-6zM9 6h3v12H9v-2h1V8H9zm3 5h3v2h-3z"/></svg>Сетка</button>
     <button class="tab hidden" role="tab" data-tab="admins" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5l-9-4Zm0 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm0 13.5c-2.3-.8-4.3-2.6-5.4-4.8.9-1.4 3.2-2.2 5.4-2.2s4.5.8 5.4 2.2c-1.1 2.2-3.1 4-5.4 4.8Z"/></svg>Админы</button>
     <button class="tab hidden" role="tab" data-tab="audit" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6V2Zm8 1.5V8h4.5L14 3.5ZM8 12h10v2H8zm0 4h10v2H8zm0-8h5v2H8z"/></svg>Журнал</button>
+    <button class="tab" role="tab" data-tab="settings" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>Настройки</button>
     <button class="tab" role="tab" data-tab="profile" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 5.5V22h18v-2.5c0-3-4-5.5-9-5.5Z"/></svg>Профиль</button>
     <button class="tab" type="button" id="logout"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H4v18h6v-2H6V5h4V3Zm5 4-1.4 1.4 2.6 2.6H9v2h7.2l-2.6 2.6L15 17l5-5-5-5Z"/></svg>Выйти</button>
     <div class="spacer"></div>
@@ -249,6 +258,21 @@
         <thead><tr><th>№</th><th>Команда</th><th>Состав</th><th>Telegram</th><th></th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
+    </section>
+  </div>
+
+  <!-- Настройки -->
+  <div id="tab-settings" class="hidden">
+    <section class="frame">
+      <h2 class="gold-text">Условия регистрации</h2>
+      <p class="note" style="margin:0 0 14px">Перед заявкой капитан подписывается на каналы. Пустое поле — условие не показывается.</p>
+      <form id="settingsForm" class="stack">
+        <div><label for="sTg">Telegram-канал</label><input id="sTg" maxlength="200" placeholder="@exotic_cup или https://t.me/exotic_cup"></div>
+        <p class="note" style="margin:-4px 0 0">Подписку проверяет бот, поэтому <b>сделайте бота администратором канала</b> (без прав на публикацию). Канал должен быть публичным.</p>
+        <div><label for="sYt">YouTube-канал</label><input id="sYt" maxlength="200" placeholder="https://youtube.com/@exotic_cup"></div>
+        <p class="note" style="margin:-4px 0 0">YouTube не даёт проверить подписку: капитан открывает канал и нажимает «Я подписался».</p>
+        <button class="btn" type="submit">Сохранить условия</button>
+      </form>
     </section>
   </div>
 
@@ -333,6 +357,19 @@
   </div>
 </dialog>
 
+<dialog id="matchDlg">
+  <form class="frame" id="matchForm" method="dialog">
+    <h2 class="gold-text" id="mdTitle"></h2>
+    <p id="mdText"></p>
+    <div class="stack" id="mdFields" style="display:grid;gap:12px;margin-bottom:18px"></div>
+    <div class="row">
+      <button class="btn ghost" type="button" id="mdCancel">Отмена</button>
+      <button class="btn ghost hidden" type="button" id="mdClear">Снять</button>
+      <button class="btn" type="submit" id="mdOk">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status"></div>
 <script src="/static/snow.js" defer></script>
 <script>
@@ -373,7 +410,7 @@
   }
 
   // ---------- вкладки ----------
-  const TABS = ["home", "teams", "bracket", "profile", "admins", "audit"];
+  const TABS = ["home", "teams", "bracket", "settings", "profile", "admins", "audit"];
   function openTab(name) {
     TABS.forEach((t) => {
       $("tab-" + t).classList.toggle("hidden", t !== name);
@@ -381,6 +418,7 @@
     });
     if (name === "home") loadDashboard();
     if (name === "bracket") loadBracket();
+    if (name === "settings") loadSettings();
     if (name === "teams") loadTeams();
     if (name === "admins") loadAdmins();
     if (name === "audit") loadAudit();
@@ -568,22 +606,47 @@
       col.append(el("h3", null, rd.title));
       for (const m of rd.matches) {
         const card = el("div", "match");
+        if (!m.bye) card.append(el("div", "no", `Матч #${m.no}`));
         for (const key of ["a", "b"]) {
           const t = m[key], row = el("div", "mside");
           if (!t) { row.classList.add("tbd"); row.append(el("span", null, m.bye ? "пропуск" : "ожидается")); }
           else {
             row.append(el("span", null, t.name));
-            if (m.winner) row.classList.add(m.winner === key ? "win" : "lose");
+            if (m.winner) {
+              row.classList.add(m.winner === key ? "win" : "lose");
+              if (m.winner === key && m.technical) row.append(el("span", "tpmark", "ТП"));
+            }
             else if (b.state === "locked" && m.a && m.b) {
+              const box2 = el("span"); box2.style.display = "flex"; box2.style.gap = "4px";
               const w = el("button", "win-btn", "Победа"); w.type = "button";
               w.addEventListener("click", () => ask("Отметить победителя?", `${t.name} проходит дальше.`, "Подтвердить", async () => {
                 try { renderBracket(await send(`/matches/${m.id}/win`, "POST", { team_id: t.id })); toast("Результат сохранён", true); }
                 catch (e) { toast(e.message); }
               }));
-              row.append(w);
+              const tpb = el("button", "win-btn tp-btn", "ТП"); tpb.type = "button"; tpb.title = "Техническая победа";
+              tpb.addEventListener("click", () => ask("Техническая победа?", `${t.name} получает техническую победу и проходит дальше. Соперник — техническое поражение.`, "Подтвердить", async () => {
+                try { renderBracket(await send(`/matches/${m.id}/win`, "POST", { team_id: t.id, technical: true })); toast("Техническая победа сохранена", true); }
+                catch (e) { toast(e.message); }
+              }));
+              box2.append(w, tpb); row.append(box2);
             }
           }
           card.append(row);
+        }
+        if (b.state === "locked" && m.a && m.b && !m.bye) {
+          const f = el("div", "mfoot"), info = el("div", "info");
+          info.append(el("span", null, m.starts ? `🕒 ${m.starts}` : "🕒 время не назначено"));
+          if (m.starts) info.append(deliv("время", m.delivery.time), deliv("напоминание", m.delivery.reminder));
+          if (m.lobby.code) info.append(el("span", null, `🔑 ${m.lobby.code}${m.lobby.at ? " в " + m.lobby.at : ""}`), deliv("лобби", m.delivery.lobby));
+          if (m.winner) info.append(deliv("итог", m.delivery.result));
+          f.append(info);
+          if (!m.winner) f.append(btn("Время", "", () => scheduleDialog(m)), btn("Лобби", "", () => lobbyDialog(m)));
+          for (const [kind, st] of [["time", m.delivery.time], ["lobby", m.delivery.lobby], ["result", m.delivery.result]]) {
+            if (st === "fail") f.append(btn(`Отправить ${({ time: "время", lobby: "лобби", result: "итог" })[kind]} снова`, "", async () => {
+              try { renderBracket(await send(`/matches/${m.id}/resend`, "POST", { kind })); toast("Отправляем ещё раз", true); } catch (e) { toast(e.message); }
+            }));
+          }
+          card.append(f);
         }
         if (b.state === "locked" && m.winner && !m.bye) {
           const foot = el("div", "foot"), u = btn("Отменить результат", "", async () => {
@@ -598,6 +661,59 @@
     }
     if (!b.rounds.length) box.append(el("p", "note", "Сетки пока нет."));
   }
+  async function loadSettings() {
+    try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; }
+    catch (e) { toast(e.message); }
+  }
+  bindForm("settingsForm", async () => {
+    const j = await send("/settings", "POST", { tg_channel: $("sTg").value.trim(), youtube_url: $("sYt").value.trim() });
+    $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; toast("Условия сохранены", true);
+  });
+
+  // ---------- диалог матча: время и лобби ----------
+  let mdSubmit = null, mdClear = null;
+  function field(id, label, type, value, extra = {}) {
+    const d = el("div"), l = el("label", null, label), i = el("input");
+    l.htmlFor = id; i.id = id; i.type = type; i.value = value || "";
+    Object.assign(i, extra); d.append(l, i); return d;
+  }
+  function openMatchDialog(title, text, fields, onSave, onClear) {
+    $("mdTitle").textContent = title; $("mdText").textContent = text;
+    $("mdFields").replaceChildren(...fields);
+    mdSubmit = onSave; mdClear = onClear;
+    $("mdClear").classList.toggle("hidden", !onClear);
+    $("matchDlg").showModal();
+  }
+  $("mdCancel").addEventListener("click", () => $("matchDlg").close());
+  $("mdClear").addEventListener("click", async () => { $("matchDlg").close(); try { await mdClear(); } catch (e) { toast(e.message); } });
+  $("matchForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try { await mdSubmit(); $("matchDlg").close(); } catch (err) { toast(err.message); }
+  });
+  const vs = (m) => `${m.a?.name || "—"} vs ${m.b?.name || "—"}`;
+  function scheduleDialog(m) {
+    openMatchDialog(`Матч #${m.no}: время`, `${vs(m)}. Время по Ташкенту. Капитаны получат сообщение сразу и напоминание за час.`,
+      [field("mdStart", "Начало матча", "datetime-local", m.starts_input, { required: true })],
+      async () => { renderBracket(await send(`/matches/${m.id}/schedule`, "POST", { starts_at: $("mdStart").value })); toast("Время назначено, капитаны получат сообщение", true); },
+      m.starts ? async () => { renderBracket(await send(`/matches/${m.id}/schedule`, "POST", { starts_at: null })); toast("Время снято", true); } : null);
+  }
+  function lobbyDialog(m) {
+    openMatchDialog(`Матч #${m.no}: лобби`, `${vs(m)}. Код получат оба капитана. Пустое время — отправить сразу.`,
+      [field("mdCode", "Код лобби", "text", m.lobby.code, { required: true, maxLength: 64 }),
+       field("mdRef", "Судья (необязательно)", "text", m.lobby.referee, { maxLength: 60 }),
+       field("mdAt", "Когда отправить (по Ташкенту)", "datetime-local", m.lobby.at_input)],
+      async () => {
+        renderBracket(await send(`/matches/${m.id}/lobby`, "POST", { code: $("mdCode").value.trim(), referee: $("mdRef").value.trim(), send_at: $("mdAt").value || null }));
+        toast($("mdAt").value ? "Код лобби будет отправлен в назначенное время" : "Код лобби отправляется капитанам", true);
+      },
+      m.lobby.code ? async () => { renderBracket(await send(`/matches/${m.id}/lobby`, "POST", { code: null })); toast("Лобби снято", true); } : null);
+  }
+  const DELIV = { ok: ["доставлено", "st-ok"], fail: ["не доставлено", "st-fail"], skip: ["не нужно", ""], undo: ["отмена ждёт", "st-wait"] };
+  function deliv(label, status) {
+    const [t, c] = status ? (DELIV[status] || [status, ""]) : ["ждёт", "st-wait"];
+    return el("span", c, `${label}: ${t}`);
+  }
+
   async function loadBracket() { try { renderBracket(await api("/bracket")); } catch (e) { toast(e.message); } }
   $("bBuild").addEventListener("click", async () => {
     try { renderBracket(await send("/bracket/build", "POST")); toast("Сетка перемешана", true); } catch (e) { toast(e.message); }

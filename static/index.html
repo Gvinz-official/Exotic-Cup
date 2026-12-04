@@ -49,6 +49,27 @@
                background: radial-gradient(circle at 35% 30%, #5DB8FF, #1F6FD6); box-shadow: 0 0 14px rgba(62,139,255,.6); }
   .info-icon svg { width: 22px; height: 22px; fill: #fff; }
   .info p { font-size: 13.5px; color: var(--text); }
+  /* Условия участия */
+  .steps { list-style: none; text-align: left; margin: 0 0 12px; display: grid; gap: 10px; }
+  .step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 12px; border-radius: 10px;
+          background: rgba(8,17,39,.7); border: 1px solid rgba(120,180,255,.25); }
+  .step .num { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+               font: 800 14px var(--display); color: var(--ice); border: 1px solid rgba(207,232,255,.4); }
+  .step.done .num { background: linear-gradient(180deg, #6EE7A8, #2FAF73); color: #04210F; border-color: transparent; font-size: 0; }
+  .step.done .num::after { content: "✓"; font-size: 16px; }
+  .step b { display: block; font-size: 14.5px; }
+  .step small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .step-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .step-btn { min-height: 40px; padding: 0 14px; border-radius: 8px; cursor: pointer; font: 700 13.5px var(--body);
+              background: linear-gradient(180deg, #fff, #DCE6F7); color: #0A1638; border: 0; }
+  .step-btn.ghost { background: transparent; color: var(--text); border: 1px solid rgba(207,232,255,.45); }
+  .step-btn:disabled { opacity: .45; cursor: default; }
+  .step.done .step-row { display: none; }
+  .warn { margin-top: 10px; padding: 10px 12px; border-radius: 8px; font-size: 13px;
+          background: rgba(232,181,74,.12); border: 1px solid rgba(232,181,74,.35); color: var(--gold-hi); }
+  .when { padding: 6px 11px; font-size: 12px; color: var(--ice); border-top: 1px solid rgba(120,180,255,.18); }
+  .side .tp { font: 800 10.5px var(--body); color: #FF9AAA; border: 1px solid rgba(224,67,91,.5); border-radius: 5px; padding: 1px 5px; }
+
   .cta { width: 100%; min-height: 62px; font-size: 16px; margin-top: 6px; justify-content: center; }
   .cta i { font-style: normal; font-size: 22px; margin-left: 6px; }
   .cta:not(:disabled) { box-shadow: 0 0 22px rgba(232,181,74,.35); }
@@ -201,7 +222,7 @@
 
       <div class="info" id="homeInfo">
         <span class="info-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21.5 4.3 2.9 11.5c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.8 5.6c.2.6.4.8.9.8.4 0 .6-.2.9-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.7c.3-1.3-.5-1.9-1.5-1.5ZM8.7 14.2l9.4-5.9c.4-.3.9-.1.5.2l-7.6 6.9-.3 3.4-2-4.6Z"/></svg></span>
-        <p id="homeInfoText">Заявку подаёт капитан. Понадобятся название команды и ник, игровой ID и сервер пятерых игроков.</p>
+        <p id="homeInfoText">Заявку подаёт капитан. Понадобятся название команды, ники и игровые ID пятерых игроков.</p>
       </div>
 
       <div class="frame quiet seats" id="seats" aria-live="polite">
@@ -214,6 +235,32 @@
         <p class="place" id="minePlace"></p>
         <ul id="mineList"></ul>
       </div>
+
+      <ol class="steps hidden" id="steps" aria-label="Условия участия">
+        <li class="step hidden" id="stepTg">
+          <span class="num" aria-hidden="true">1</span>
+          <div>
+            <b>Подпишитесь на Telegram-канал</b>
+            <small id="tgName"></small>
+            <div class="step-row">
+              <button class="step-btn" type="button" id="tgOpen">Открыть канал</button>
+              <button class="step-btn ghost" type="button" id="tgCheck">Проверить</button>
+            </div>
+            <p class="warn hidden" id="tgWarn">Подписка не найдена. Подпишитесь на канал и нажмите «Проверить».</p>
+          </div>
+        </li>
+        <li class="step hidden" id="stepYt">
+          <span class="num" aria-hidden="true">2</span>
+          <div>
+            <b>Подпишитесь на YouTube-канал</b>
+            <small>Откройте канал, подпишитесь и вернитесь сюда</small>
+            <div class="step-row">
+              <button class="step-btn" type="button" id="ytOpen">Открыть YouTube</button>
+              <button class="step-btn ghost" type="button" id="ytDone" disabled>Я подписался</button>
+            </div>
+          </div>
+        </li>
+      </ol>
 
       <button class="btn cta" id="startBtn" type="button"><span>Начать регистрацию</span><i aria-hidden="true">»</i></button>
       <div class="or"><span>или</span></div>
@@ -431,7 +478,59 @@
   }
   document.querySelectorAll("[data-back]").forEach((b) => b.addEventListener("click", () => show("viewHome")));
   tg?.BackButton?.onClick(() => show("viewHome"));
-  $("startBtn").addEventListener("click", () => { haptic("medium"); show("viewForm"); });
+  // --- Условия участия: Telegram проверяет бот, YouTube — на честности ---
+  const uid = tg?.initDataUnsafe?.user?.id || "anon";
+  const store = { get: (k) => { try { return localStorage.getItem(`ec:${uid}:${k}`); } catch (_) { return null; } },
+                  set: (k, v) => { try { localStorage.setItem(`ec:${uid}:${k}`, v); } catch (_) {} } };
+  const need = { tg: false, yt: false }, done = { tg: false, yt: false };
+  function openUrl(url) {
+    if (!url) return;
+    if (tg && /^https:\/\/t\.me\//.test(url) && tg.openTelegramLink) tg.openTelegramLink(url);
+    else if (tg?.openLink) tg.openLink(url);
+    else window.open(url, "_blank", "noopener");
+  }
+  function refreshSteps() {
+    $("stepTg").classList.toggle("done", done.tg);
+    $("stepYt").classList.toggle("done", done.yt);
+    const ready = (!need.tg || done.tg) && (!need.yt || done.yt);
+    if (state.open) {
+      $("startBtn").disabled = !ready;
+      $("startBtn").querySelector("span").textContent = ready ? "Начать регистрацию" : "Сначала выполните условия";
+    }
+  }
+  function renderSteps(req) {
+    need.tg = !!req?.telegram; need.yt = !!req?.youtube;
+    $("steps").classList.toggle("hidden", !need.tg && !need.yt);
+    $("stepTg").classList.toggle("hidden", !need.tg);
+    $("stepYt").classList.toggle("hidden", !need.yt);
+    $("stepYt").querySelector(".num").textContent = need.tg ? "2" : "1";
+    $("tgName").textContent = req?.telegram ? `${req.telegram} · подписку проверит бот` : "";
+    $("tgOpen").onclick = () => openUrl(req?.telegram_url);
+    $("ytOpen").onclick = () => { openUrl(req?.youtube); $("ytDone").disabled = false; };
+    done.yt = store.get("yt") === "1";
+    refreshSteps();
+  }
+  $("ytDone").addEventListener("click", () => { done.yt = true; store.set("yt", "1"); haptic("success"); refreshSteps(); });
+  $("tgCheck").addEventListener("click", async () => {
+    const b = $("tgCheck"); b.disabled = true;
+    try {
+      const r = await fetch("/api/check-sub", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ init_data: initData }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || "Проверка недоступна");
+      done.tg = !!j.ok;
+      $("tgWarn").classList.toggle("hidden", done.tg);
+      haptic(done.tg ? "success" : "error");
+      refreshSteps();
+    } catch (e) { toast(e.message); } finally { b.disabled = false; }
+  });
+
+  $("startBtn").addEventListener("click", () => {
+    haptic("medium");
+    // разрешение боту писать капитану: время матча, напоминание, код лобби
+    try { tg?.requestWriteAccess?.(() => {}); } catch (_) {}
+    show("viewForm");
+  });
   $("bracketBtn").addEventListener("click", () => show("viewBracket"));
 
   function showMine(t) {
@@ -456,6 +555,7 @@
 
   function renderHome(j) {
     state = j;
+    if (!j.my_team && j.open) renderSteps(j.requirements);
     const locked = j.bracket_state === "locked";
     $("bracketBtn").disabled = !locked;
     $("bracketBtnText").textContent = locked ? "Сетка турнира" : "Сетка появится после жеребьёвки";
@@ -520,6 +620,11 @@
             }
             row.appendChild(name); card.appendChild(row);
           }
+          if (m.technical && m.winner) {
+            const w = card.querySelector(".side.win"); const tp = document.createElement("span");
+            tp.className = "tp"; tp.textContent = "ТП"; tp.title = "Техническая победа"; w?.appendChild(tp);
+          }
+          if (m.starts && !m.winner) { const t = document.createElement("div"); t.className = "when"; t.textContent = "🕒 " + m.starts; card.appendChild(t); }
           cells.appendChild(card);
         }
         col.append(h, cells); box.appendChild(col);
