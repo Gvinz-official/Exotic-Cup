@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
@@ -21,6 +21,7 @@ import bot  # noqa: E402
 import db  # noqa: E402
 import keepalive  # noqa: E402
 import notify  # noqa: E402
+import overlay  # noqa: E402
 from notifier import Notifier  # noqa: E402
 from roster import clean_text, validate_roster  # noqa: E402
 from admin_service import AdminService  # noqa: E402
@@ -93,6 +94,7 @@ def clear_public_caches() -> None:
     status_cache.clear()
     bracket_cache.clear()
     settings_cache.clear()
+    overlay_cache.clear()
     notifier.poke()
 
 
@@ -196,6 +198,26 @@ def api_check_sub(data: StatusIn):
         return {"ok": True, "checked": False}
     member = notify.channel_member(BOT_TOKEN, channel, int(user["id"]))
     return {"ok": member is not False, "checked": member is not None}
+
+
+OVERLAY_KEY = os.getenv("OVERLAY_KEY", "")
+overlay_cache = TTLCache(30)
+_OVERLAY_CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS",
+                 "Access-Control-Allow-Headers": "Authorization, X-Overlay-Key", "Cache-Control": "no-store"}
+
+
+@app.options("/api/overlay/teams")
+def overlay_preflight():
+    return Response(status_code=204, headers=_OVERLAY_CORS)
+
+
+@app.get("/api/overlay/teams")
+def overlay_teams(request: Request):
+    """Для оверлея трансляции: только чтение, отдельный ключ OVERLAY_KEY, ответ кэшируется на 30 с."""
+    if not overlay.key_ok(OVERLAY_KEY, request.headers):
+        return JSONResponse({"detail": "Нужен ключ оверлея"}, status_code=401, headers=_OVERLAY_CORS)
+    data = overlay_cache.get(lambda: overlay.overlay_payload(db.list_teams()))
+    return JSONResponse(data, headers=_OVERLAY_CORS)
 
 
 @app.get("/api/bracket")

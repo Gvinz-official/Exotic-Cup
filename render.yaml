@@ -26,5 +26,7 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
+      - key: OVERLAY_KEY
+        generateValue: true
       - key: KEEPALIVE_SECONDS
         value: "600"
