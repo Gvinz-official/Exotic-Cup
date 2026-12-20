@@ -597,16 +597,23 @@ GRANT EXECUTE ON FUNCTION bracket_state(), tournament_info(), set_registration(b
 -- EC040 неизвестная настройка, EC041 время в прошлом или дальше чем через год.
 -- =====================================================================
 
-CREATE OR REPLACE FUNCTION get_settings() RETURNS TABLE (tg_channel text, youtube_url text)
+-- Канал спонсора: по умолчанию HellDrinkersTV, админ может сменить или очистить.
+INSERT INTO settings (key, value) VALUES ('youtube_sponsor', 'https://www.youtube.com/@HellDrinkersTV')
+ON CONFLICT (key) DO NOTHING;
+
+-- Набор колонок изменился, поэтому функцию пересоздаём (права выдаются ниже заново).
+DROP FUNCTION IF EXISTS get_settings();
+CREATE FUNCTION get_settings() RETURNS TABLE (tg_channel text, youtube_url text, youtube_sponsor text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT COALESCE((SELECT value FROM settings WHERE key = 'tg_channel'), ''),
-           COALESCE((SELECT value FROM settings WHERE key = 'youtube_url'), '');
+           COALESCE((SELECT value FROM settings WHERE key = 'youtube_url'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'youtube_sponsor'), '');
 $$;
 
 CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    IF p_key NOT IN ('tg_channel', 'youtube_url') THEN
+    IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor') THEN
         RAISE EXCEPTION 'Неизвестная настройка' USING ERRCODE = 'EC040';
     END IF;
     INSERT INTO settings (key, value) VALUES (p_key, left(COALESCE(p_value, ''), 200))

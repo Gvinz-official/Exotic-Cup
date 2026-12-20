@@ -58,7 +58,7 @@ def handler(route, request):
                  "technical": False, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
                  "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]}]})
     if path == "/panel-test/api/settings":
-        return route.fulfill(json={"tg_channel": "@exotic_cup", "youtube_url": "https://youtube.com/@exotic"})
+        return route.fulfill(json={"tg_channel": "@exotic_cup", "youtube_url": "https://youtube.com/@exotic", "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV"})
     if path == "/panel-test/api/me":
         return route.fulfill(json=STATE["me"])
     if path == "/panel-test/api/admins":
@@ -86,7 +86,7 @@ BRACKET = {"state": "locked", "champion": None, "rounds": [
         {"a": {"name": "<b>xss</b>"}, "b": None, "winner": "a", "bye": True}]},
     {"title": "Финал", "matches": [
         {"a": {"name": "Dawn Breakers"}, "b": {"name": "<b>xss</b>"}, "winner": None, "bye": False}]}]}
-REQ = {"telegram": "@exotic_cup", "telegram_url": "https://t.me/exotic_cup", "youtube": "https://youtube.com/@exotic"}
+REQ = {"telegram": "@exotic_cup", "telegram_url": "https://t.me/exotic_cup", "youtube": "https://youtube.com/@exotic", "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV"}
 STATE = {"status": {"taken": 12, "max_teams": 32, "open": True, "registration_open": True, "bracket_state": "none", "my_team": None, "requirements": REQ},
          "me": {"id": 1, "login": "boss", "is_owner": True, "twofa": False, "tg_chat_id": None}}
 
@@ -111,7 +111,12 @@ with sync_playwright() as pw:
     assert pg.is_visible("#tgWarn")
     pg.evaluate("document.getElementById('ytOpen').click()")
     pg.click("#ytDone")
+    assert pg.is_visible("#stepSp") and pg.is_disabled("#spDone"), "sponsor step waits for the channel to be opened"
+    assert pg.is_disabled("#startBtn"), "start must wait for the sponsor subscription"
+    assert pg.inner_text("#stepSp .num") == "3"
     pg.screenshot(path=OUT / "1a-steps.png", full_page=True)
+    pg.evaluate("document.getElementById('spOpen').click()")
+    pg.click("#spDone")
     pg.evaluate("document.getElementById('startBtn').disabled = false")
     pg.click("#startBtn")
     pg.wait_for_timeout(200)

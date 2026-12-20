@@ -17,6 +17,9 @@ DO $$ BEGIN
   PERFORM set_setting('tg_channel', '@exotic_cup');
   PERFORM set_setting('youtube_url', 'https://youtube.com/@exotic');
   ASSERT (SELECT tg_channel FROM get_settings()) = '@exotic_cup', 'saved';
+  ASSERT (SELECT youtube_sponsor FROM get_settings()) = 'https://www.youtube.com/@HellDrinkersTV', 'sponsor seeded';
+  PERFORM set_setting('youtube_sponsor', '');
+  ASSERT (SELECT youtube_sponsor FROM get_settings()) = '', 'sponsor can be cleared';
 END $$;
 SELECT pg_temp.expect_err($q$SELECT set_setting('max_teams', '1')$q$, 'EC040');
 
@@ -120,4 +123,4 @@ DELETE FROM matches;
 DELETE FROM teams;
 UPDATE settings SET value = '1' WHERE key = 'registration_open';
 UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
-UPDATE settings SET value = '' WHERE key IN ('tg_channel', 'youtube_url');
+UPDATE settings SET value = '' WHERE key IN ('tg_channel', 'youtube_url', 'youtube_sponsor');

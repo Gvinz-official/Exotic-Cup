@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 
 import admin  # noqa: E402
 from bracket import shape_bracket  # noqa: E402
+from settings_rules import requirements_from  # noqa: E402
 import bot  # noqa: E402
 import db  # noqa: E402
 import keepalive  # noqa: E402
@@ -100,10 +101,7 @@ def clear_public_caches() -> None:
 
 
 def requirements() -> dict:
-    st = settings_cache.get(db.get_settings)
-    channel = st["tg_channel"] or None
-    return {"telegram": channel, "telegram_url": f"https://t.me/{channel[1:]}" if channel else None,
-            "youtube": st["youtube_url"] or None}
+    return requirements_from(settings_cache.get(db.get_settings))
 
 
 def public_bracket() -> dict:

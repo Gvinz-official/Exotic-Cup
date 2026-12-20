@@ -270,6 +270,7 @@
         <div><label for="sTg">Telegram-канал</label><input id="sTg" maxlength="200" placeholder="@exotic_cup или https://t.me/exotic_cup"></div>
         <p class="note" style="margin:-4px 0 0">Подписку проверяет бот, поэтому <b>сделайте бота администратором канала</b> (без прав на публикацию). Канал должен быть публичным.</p>
         <div><label for="sYt">YouTube-канал</label><input id="sYt" maxlength="200" placeholder="https://youtube.com/@exotic_cup"></div>
+        <div><label for="sSp">YouTube-канал спонсора</label><input id="sSp" maxlength="200" placeholder="https://www.youtube.com/@HellDrinkersTV"></div>
         <p class="note" style="margin:-4px 0 0">YouTube не даёт проверить подписку: капитан открывает канал и нажимает «Я подписался».</p>
         <button class="btn" type="submit">Сохранить условия</button>
       </form>
@@ -662,12 +663,12 @@
     if (!b.rounds.length) box.append(el("p", "note", "Сетки пока нет."));
   }
   async function loadSettings() {
-    try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; }
+    try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; $("sSp").value = j.youtube_sponsor || ""; }
     catch (e) { toast(e.message); }
   }
   bindForm("settingsForm", async () => {
-    const j = await send("/settings", "POST", { tg_channel: $("sTg").value.trim(), youtube_url: $("sYt").value.trim() });
-    $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; toast("Условия сохранены", true);
+    const j = await send("/settings", "POST", { tg_channel: $("sTg").value.trim(), youtube_url: $("sYt").value.trim(), youtube_sponsor: $("sSp").value.trim() });
+    $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; $("sSp").value = j.youtube_sponsor || ""; toast("Условия сохранены", true);
   });
 
   // ---------- диалог матча: время и лобби ----------

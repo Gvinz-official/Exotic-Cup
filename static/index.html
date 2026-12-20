@@ -260,6 +260,17 @@
             </div>
           </div>
         </li>
+        <li class="step hidden" id="stepSp">
+          <span class="num" aria-hidden="true">3</span>
+          <div>
+            <b>Подпишитесь на канал спонсора</b>
+            <small>Откройте YouTube спонсора, подпишитесь и вернитесь сюда</small>
+            <div class="step-row">
+              <button class="step-btn" type="button" id="spOpen">Открыть канал спонсора</button>
+              <button class="step-btn ghost" type="button" id="spDone" disabled>Я подписался</button>
+            </div>
+          </div>
+        </li>
       </ol>
 
       <button class="btn cta" id="startBtn" type="button"><span>Начать регистрацию</span><i aria-hidden="true">»</i></button>
@@ -482,7 +493,8 @@
   const uid = tg?.initDataUnsafe?.user?.id || "anon";
   const store = { get: (k) => { try { return localStorage.getItem(`ec:${uid}:${k}`); } catch (_) { return null; } },
                   set: (k, v) => { try { localStorage.setItem(`ec:${uid}:${k}`, v); } catch (_) {} } };
-  const need = { tg: false, yt: false }, done = { tg: false, yt: false };
+  let spKey = "sp:";
+  const need = { tg: false, yt: false, sp: false }, done = { tg: false, yt: false, sp: false };
   function openUrl(url) {
     if (!url) return;
     if (tg && /^https:\/\/t\.me\//.test(url) && tg.openTelegramLink) tg.openTelegramLink(url);
@@ -492,25 +504,34 @@
   function refreshSteps() {
     $("stepTg").classList.toggle("done", done.tg);
     $("stepYt").classList.toggle("done", done.yt);
-    const ready = (!need.tg || done.tg) && (!need.yt || done.yt);
+    $("stepSp").classList.toggle("done", done.sp);
+    const ready = (!need.tg || done.tg) && (!need.yt || done.yt) && (!need.sp || done.sp);
     if (state.open) {
       $("startBtn").disabled = !ready;
       $("startBtn").querySelector("span").textContent = ready ? "Начать регистрацию" : "Сначала выполните условия";
     }
   }
   function renderSteps(req) {
-    need.tg = !!req?.telegram; need.yt = !!req?.youtube;
-    $("steps").classList.toggle("hidden", !need.tg && !need.yt);
-    $("stepTg").classList.toggle("hidden", !need.tg);
-    $("stepYt").classList.toggle("hidden", !need.yt);
-    $("stepYt").querySelector(".num").textContent = need.tg ? "2" : "1";
+    need.tg = !!req?.telegram; need.yt = !!req?.youtube; need.sp = !!req?.youtube_sponsor;
+    $("steps").classList.toggle("hidden", !need.tg && !need.yt && !need.sp);
+    let n = 0;
+    for (const [k, id] of [["tg", "stepTg"], ["yt", "stepYt"], ["sp", "stepSp"]]) {
+      $(id).classList.toggle("hidden", !need[k]);
+      if (need[k]) $(id).querySelector(".num").textContent = String(++n);
+    }
     $("tgName").textContent = req?.telegram ? `${req.telegram} · подписку проверит бот` : "";
     $("tgOpen").onclick = () => openUrl(req?.telegram_url);
     $("ytOpen").onclick = () => { openUrl(req?.youtube); $("ytDone").disabled = false; };
+    $("spOpen").onclick = () => { openUrl(req?.youtube_sponsor); $("spDone").disabled = false; };
     done.yt = store.get("yt") === "1";
+    spKey = "sp:" + (req?.youtube_sponsor || "");          // новый спонсор — новое подтверждение
+    done.sp = store.get(spKey) === "1";
     refreshSteps();
   }
   $("ytDone").addEventListener("click", () => { done.yt = true; store.set("yt", "1"); haptic("success"); refreshSteps(); });
+  $("spDone").addEventListener("click", () => {
+    done.sp = true; store.set(spKey, "1"); haptic("success"); refreshSteps();
+  });
   $("tgCheck").addEventListener("click", async () => {
     const b = $("tgCheck"); b.disabled = true;
     try {

@@ -62,3 +62,14 @@ def test_matches_payload_lists_only_ready_pairs_in_time_order():
 
 def test_matches_payload_empty_unless_locked():
     assert matches_payload([_m(1, 1, 0, 5, 6)], TEAMS2, "draft") == {"state": "draft", "matches": []}
+
+
+def test_requirements_include_sponsor_youtube():
+    from settings_rules import requirements_from
+    req = requirements_from({"tg_channel": "@exotic_cup", "youtube_url": "https://youtube.com/@exotic",
+                             "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV"})
+    assert req == {"telegram": "@exotic_cup", "telegram_url": "https://t.me/exotic_cup",
+                   "youtube": "https://youtube.com/@exotic",
+                   "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV"}
+    empty = requirements_from({"tg_channel": "", "youtube_url": "", "youtube_sponsor": ""})
+    assert empty == {"telegram": None, "telegram_url": None, "youtube": None, "youtube_sponsor": None}

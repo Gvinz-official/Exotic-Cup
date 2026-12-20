@@ -74,6 +74,7 @@ class WinIn(BaseModel):
 class SettingsIn(BaseModel):
     tg_channel: str = Field(default="", max_length=200)
     youtube_url: str = Field(default="", max_length=200)
+    youtube_sponsor: str = Field(default="", max_length=200)
 
 
 class ScheduleIn(BaseModel):
@@ -386,6 +387,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     def save_settings(data: SettingsIn, admin: dict = Depends(me)):
         try:
             channel, youtube = normalize_channel(data.tg_channel), normalize_youtube(data.youtube_url)
+            sponsor = normalize_youtube(data.youtube_sponsor)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
         if channel and channel != db.get_settings()["tg_channel"]:
@@ -394,8 +396,9 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                 raise HTTPException(422, problem)
         db.set_setting("tg_channel", channel)
         db.set_setting("youtube_url", youtube)
+        db.set_setting("youtube_sponsor", sponsor)
         db.audit_add(admin["login"], "условия регистрации",
-                     f"Telegram: {channel or '—'}; YouTube: {youtube or '—'}")
+                     f"Telegram: {channel or '—'}; YouTube: {youtube or '—'}; спонсор: {sponsor or '—'}")
         on_change()
         return db.get_settings()
 

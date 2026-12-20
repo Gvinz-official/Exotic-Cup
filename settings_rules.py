@@ -27,3 +27,11 @@ def normalize_youtube(value: str | None) -> str:
             or "\\" in v or u.username is not None or u.password is not None):
         raise ValueError("YouTube: ссылка вида https://youtube.com/@канал")
     return v
+
+
+def requirements_from(st: dict) -> dict:
+    """Условия перед регистрацией для Mini App: пустая настройка — шаг не показывается."""
+    channel = st.get("tg_channel") or None
+    return {"telegram": channel, "telegram_url": f"https://t.me/{channel[1:]}" if channel else None,
+            "youtube": st.get("youtube_url") or None,
+            "youtube_sponsor": st.get("youtube_sponsor") or None}
