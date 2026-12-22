@@ -126,6 +126,11 @@
   .roster { display: grid; gap: 2px; font-size: 13px; }
   .roster span { color: var(--muted); display: inline-block; min-width: 58px; }
   .act { display: flex; gap: 6px; flex-wrap: wrap; }
+  .judge .mgr-only { display: none !important; }
+  .warnbox { border: 1px solid rgba(255,160,90,.6); border-radius: 8px; padding: 12px; background: rgba(60,25,10,.35); }
+  .warnbox li { margin: 4px 0; }
+  .tnote { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--gold); background: rgba(232,181,74,.08);
+           font-size: 12.5px; white-space: pre-line; }
   .req { border: 1px solid rgba(232,181,74,.45); border-radius: 8px; padding: 12px; display: grid; gap: 6px; }
   .req + .req { margin-top: 10px; }
   .req b { font-weight: 800; }
@@ -195,7 +200,7 @@
     <button class="tab" role="tab" data-tab="bracket" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h6v4H3zm0 12h6v4H3zm12-6h6v4h-6zM9 6h3v12H9v-2h1V8H9zm3 5h3v2h-3z"/></svg>Сетка</button>
     <button class="tab hidden" role="tab" data-tab="admins" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5l-9-4Zm0 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm0 13.5c-2.3-.8-4.3-2.6-5.4-4.8.9-1.4 3.2-2.2 5.4-2.2s4.5.8 5.4 2.2c-1.1 2.2-3.1 4-5.4 4.8Z"/></svg>Админы</button>
     <button class="tab hidden" role="tab" data-tab="audit" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6V2Zm8 1.5V8h4.5L14 3.5ZM8 12h10v2H8zm0 4h10v2H8zm0-8h5v2H8z"/></svg>Журнал</button>
-    <button class="tab" role="tab" data-tab="settings" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>Настройки</button>
+    <button class="tab mgr-only" role="tab" data-tab="settings" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>Настройки</button>
     <button class="tab" role="tab" data-tab="profile" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 5.5V22h18v-2.5c0-3-4-5.5-9-5.5Z"/></svg>Профиль</button>
     <button class="tab" type="button" id="logout"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H4v18h6v-2H6V5h4V3Zm5 4-1.4 1.4 2.6 2.6H9v2h7.2l-2.6 2.6L15 17l5-5-5-5Z"/></svg>Выйти</button>
     <div class="spacer"></div>
@@ -214,7 +219,7 @@
   <div id="tab-home">
     <div class="stats">
       <section class="frame stat"><span class="ic"><svg viewBox="0 0 24 24"><path d="M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8 13c-3.3 0-7 1.7-7 4v3h14v-3c0-2.3-3.7-4-7-4Zm8 0c-.6 0-1.3.1-2 .2 1.2.9 2 2.1 2 3.8v3h7v-3c0-2.3-3.7-4-7-4Z"/></svg></span><div><b id="dTeams">—</b><span>Команд из лимита</span></div></section>
-      <section class="frame stat"><span class="ic gold"><svg viewBox="0 0 24 24"><path d="M7 4V2h10v2h4v4a5 5 0 0 1-4.6 5A6 6 0 0 1 13 16v3h4v3H7v-3h4v-3a6 6 0 0 1-3.4-3A5 5 0 0 1 3 8V4h4Zm0 2H5v2a3 3 0 0 0 2 2.8V6Zm12 0h-2v4.8A3 3 0 0 0 19 8V6Z"/></svg></span><div><b id="dReg">—</b><span>Регистрация</span><br><button class="mini-btn" id="regToggle" type="button">—</button></div></section>
+      <section class="frame stat"><span class="ic gold"><svg viewBox="0 0 24 24"><path d="M7 4V2h10v2h4v4a5 5 0 0 1-4.6 5A6 6 0 0 1 13 16v3h4v3H7v-3h4v-3a6 6 0 0 1-3.4-3A5 5 0 0 1 3 8V4h4Zm0 2H5v2a3 3 0 0 0 2 2.8V6Zm12 0h-2v4.8A3 3 0 0 0 19 8V6Z"/></svg></span><div><b id="dReg">—</b><span>Регистрация</span><br><button class="mini-btn mgr-only" id="regToggle" type="button">—</button></div></section>
       <section class="frame stat"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 4h6v4H3zm0 12h6v4H3zm12-6h6v4h-6zM9 6h3v12H9v-2h1V8H9zm3 5h3v2h-3z"/></svg></span><div><b id="dBracket">—</b><span>Сетка</span></div></section>
       <section class="frame stat"><span class="ic gold"><svg viewBox="0 0 24 24"><path d="M3 18h18v3H3zM3 7l5 4 4-7 4 7 5-4-2 10H5z"/></svg></span><div><b id="dChamp">—</b><span id="dChampLabel">Текущий раунд</span></div></section>
     </div>
@@ -226,9 +231,9 @@
       <section class="frame"><h2 class="gold-text">Последние заявки</h2><ul class="recent" id="recent"></ul></section>
       <section class="frame"><h2 class="gold-text">Быстрые действия</h2>
         <div class="quick">
-          <button type="button" id="qReg">—</button>
+          <button type="button" id="qReg" class="mgr-only">—</button>
           <button type="button" data-go="bracket">Открыть сетку</button>
-          <a id="qCsv">Скачать CSV</a>
+          <a id="qCsv" class="mgr-only">Скачать CSV</a>
           <button type="button" data-go="audit" class="owner-only hidden">Журнал действий</button>
         </div>
       </section>
@@ -240,8 +245,8 @@
     <section class="frame">
       <div class="btools">
         <span class="badge-state" id="bState">—</span>
-        <button class="btn ghost" type="button" id="bBuild">Собрать сетку</button>
-        <button class="btn" type="button" id="bLock">Закрепить сетку</button>
+        <button class="btn ghost mgr-only" type="button" id="bBuild">Собрать сетку</button>
+        <button class="btn mgr-only" type="button" id="bLock">Закрепить сетку</button>
       </div>
       <p class="note" id="bHint" style="margin:0 0 10px"></p>
       <div class="champ hidden" id="bChamp"><span class="crown-ic" style="width:34px;height:20px;background:linear-gradient(180deg,var(--gold-hi),var(--gold-deep));clip-path:polygon(0 100%,6% 25%,28% 60%,50% 0,72% 60%,94% 25%,100% 100%)"></span><span class="gold-text" id="bChampName"></span></div>
@@ -256,7 +261,7 @@
         <b class="gold-text" id="count">—</b>
         <span id="countHint">команд зарегистрировано</span>
       </section>
-      <section class="frame">
+      <section class="frame mgr-only">
         <form id="limitForm" class="inline">
           <div><label for="limit">Лимит команд</label><input id="limit" type="number" min="1" max="1000" required></div>
           <button class="btn" type="submit">Сохранить лимит</button>
@@ -264,7 +269,17 @@
         <p class="note">Если лимит меньше числа команд, никто не удаляется — закрывается приём новых заявок.</p>
       </section>
     </div>
-    <div class="grid2">
+    <section class="frame hidden" id="dupBox">
+      <h2 class="gold-text">Один игрок в нескольких командах</h2>
+      <div class="warnbox"><ul id="dupList"></ul></div>
+      <p class="note">Проверьте игровые ID: игрок может по ошибке или нарочно стоять в двух командах.</p>
+    </section>
+    <section class="frame hidden" id="waitBox">
+      <h2 class="gold-text">Лист ожидания</h2>
+      <div id="waitList"></div>
+      <p class="note">«В турнир» работает, пока сетка не собрана и есть свободное место: удалите команду, которая не пришла, или увеличьте лимит.</p>
+    </section>
+    <div class="grid2 mgr-only">
       <section class="frame">
         <h2 class="gold-text">Сообщение капитанам</h2>
         <form id="bcForm" class="stack">
@@ -290,8 +305,8 @@
     <section class="frame">
       <div class="tools">
         <input id="q" type="search" placeholder="Поиск по команде, капитану, нику или ID" aria-label="Поиск">
-        <a class="btn ghost" id="csv">Скачать CSV</a>
-        <button class="btn ghost" id="resync" type="button">Пересобрать Google Таблицу</button>
+        <a class="btn ghost mgr-only" id="csv">Скачать CSV</a>
+        <button class="btn ghost mgr-only" id="resync" type="button">Пересобрать Google Таблицу</button>
       </div>
       <table id="teamsTable">
         <thead><tr><th>№</th><th>Команда</th><th>Состав</th><th>Telegram</th><th></th></tr></thead>
@@ -477,7 +492,8 @@
   // ---------- профиль ----------
   function renderProfile() {
     $("who").textContent = me.login;
-    $("whoRole").textContent = me.is_owner ? "главный администратор" : "администратор";
+    $("whoRole").textContent = me.is_owner ? "главный администратор" : me.is_judge ? "судья" : "администратор";
+    document.body.classList.toggle("judge", !!me.is_judge);
     document.querySelectorAll('[data-tab="admins"],[data-tab="audit"],.owner-only').forEach((b) => b.classList.toggle("hidden", !me.is_owner));
     $("tfaOff").classList.toggle("hidden", me.twofa);
     $("tfaOn").classList.toggle("hidden", !me.twofa);
@@ -520,6 +536,7 @@
       tr.appendChild(el("td", "n", t.place));
       const info = el("td");
       info.append(el("div", "name", t.team_name), el("small", null, `Капитан: ${t.captain}`), el("small", null, `Связь: ${t.contact}`), el("small", null, t.created));
+      if (t.note) info.append(el("div", "tnote", t.note));
       tr.appendChild(info);
       const roster = el("td"), box = el("div", "roster");
       (t.players?.main || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, LANES[i] || ""), document.createTextNode(fmt(p))); box.appendChild(d); });
@@ -529,8 +546,9 @@
       if (checkinOpen || t.checked_in) tg.append(el("div", "chk" + (t.checked_in ? "" : " no"), t.checked_in ? `✓ на месте с ${t.checked_in}` : "не отметились"));
       tr.appendChild(tg);
       const act = el("td", "act");
-      act.appendChild(btn("Изменить состав", null, () => rosterDialog(t)));
-      act.appendChild(btn("Удалить", "danger", () => ask("Удалить команду?",
+      act.appendChild(btn(t.note ? "Изменить заметку" : "Заметка", null, () => noteDialog(t)));
+      act.appendChild(btn("Изменить состав", "mgr-only", () => rosterDialog(t)));
+      act.appendChild(btn("Удалить", "danger mgr-only", () => ask("Удалить команду?",
         `«${t.team_name}» (место ${t.place}) исчезнет из базы и из Google Таблицы. Отменить это нельзя.`, "Удалить", async () => {
           try { await send(`/teams/${t.id}`, "DELETE"); toast(`Команда «${t.team_name}» удалена`, true); loadTeams(); }
           catch (e) { toast(e.message); }
@@ -545,7 +563,7 @@
       const box = el("div", "req");
       const note = el("div", null, q.note); note.style.whiteSpace = "pre-line";
       box.append(el("b", null, q.team_name), note, el("small", null, `Запрос от ${q.created}`));
-      const row = el("div", "act");
+      const row = el("div", "act mgr-only");
       const team = teams.find((t) => t.id === q.team_id);
       if (team) row.append(btn("Изменить состав", null, () => rosterDialog(team)));
       row.append(btn("Готово", null, () => ask("Замена выполнена?", `Капитан «${q.team_name}» получит сообщение, что замена сделана. Сначала обновите состав кнопкой «Изменить состав».`, "Готово", async () => {
@@ -555,6 +573,32 @@
       })));
       box.append(row); return box;
     }));
+  }
+  function renderDuplicates(list) {
+    $("dupBox").classList.toggle("hidden", !list.length);
+    $("dupList").replaceChildren(...list.map((d) => el("li", null,
+      `ID ${d.game_id}: ` + d.entries.map((e) => `${e.nick} в «${e.team_name}»`).join(", "))));
+  }
+  function renderWaitlist(list) {
+    $("waitBox").classList.toggle("hidden", !list.length);
+    $("waitList").replaceChildren(...list.map((w) => {
+      const box = el("div", "req");
+      const main = (w.players?.main || []).map((p) => p.nick).join(", ");
+      box.append(el("b", null, `${w.pos}. ${w.team_name}`), el("small", null, `Капитан: ${w.captain}, ${w.contact} · заявка ${w.created}`),
+                 el("div", null, main ? `Состав: ${main}` : ""));
+      const row = el("div", "act mgr-only");
+      row.append(btn("В турнир", null, () => ask("Перевести в турнир?", `«${w.team_name}» займёт свободное место, капитан получит сообщение.`, "Перевести", async () => {
+        try { const j = await send(`/waitlist/${w.id}/promote`, "POST"); toast(`«${w.team_name}» в турнире, место ${j.place}`, true); loadTeams(); } catch (e) { toast(e.message); }
+      })), btn("Убрать", "danger", () => ask("Убрать из резерва?", `Капитан «${w.team_name}» получит сообщение.`, "Убрать", async () => {
+        try { await send(`/waitlist/${w.id}`, "DELETE"); toast("Убрано из резерва", true); loadTeams(); } catch (e) { toast(e.message); }
+      })));
+      box.append(row); return box;
+    }));
+  }
+  function noteDialog(t) {
+    openMatchDialog(`Заметка: «${t.team_name}»`, "Видят только организаторы. Пустое поле — удалить заметку.",
+      [field("mdNote", "Заметка", "text", t.note || "", { maxLength: 500, autocomplete: "off", placeholder: "Например: опоздали на 10 минут" })],
+      async () => { await send(`/teams/${t.id}/note`, "PUT", { note: $("mdNote").value }); toast("Заметка сохранена", true); loadTeams(); });
   }
   function renderCheckin(open) {
     checkinOpen = open;
@@ -569,6 +613,8 @@
       teams = j.teams;
       renderCheckin(!!j.checkin_open);
       renderRequests(j.requests || []);
+      renderDuplicates(j.duplicates || []);
+      renderWaitlist(j.waitlist || []);
       $("count").textContent = `${j.taken} / ${j.max_teams}`;
       $("countHint").textContent = j.taken >= j.max_teams ? "Мест нет — регистрация закрыта" : `Свободно мест: ${j.max_teams - j.taken}`;
       if (document.activeElement !== $("limit")) $("limit").value = j.max_teams;
@@ -720,7 +766,8 @@
           if (m.lobby.code) info.append(el("span", null, `🔑 ${m.lobby.code}${m.lobby.at ? " в " + m.lobby.at : ""}`), deliv("лобби", m.delivery.lobby));
           if (m.winner) info.append(deliv("итог", m.delivery.result));
           f.append(info);
-          if (!m.winner) f.append(btn("Время", "", () => scheduleDialog(m)), btn("Лобби", "", () => lobbyDialog(m)));
+          if (!m.winner) f.append(btn("Время", "", () => scheduleDialog(m)), btn("Лобби", "", () => lobbyDialog(m)),
+                                  btn("Написать командам", "", () => matchMessageDialog(m)));
           for (const [kind, st] of [["time", m.delivery.time], ["lobby", m.delivery.lobby], ["result", m.delivery.result]]) {
             if (st === "fail") f.append(btn(`Отправить ${({ time: "время", lobby: "лобби", result: "итог" })[kind]} снова`, "", async () => {
               try { renderBracket(await send(`/matches/${m.id}/resend`, "POST", { kind })); toast("Отправляем ещё раз", true); } catch (e) { toast(e.message); }
@@ -818,8 +865,14 @@
         const subsOut = [0, 1].map((i) => rsVal(`s${i}`)).filter((p) => p.nick || p.game_id || p.server);
         const j = await send(`/teams/${t.id}/roster`, "PUT", { players: { main: LANES.map((_, i) => rsVal(`m${i}`)), subs: subsOut } });
         toast(j.changes === "без изменений" ? "Состав не изменился" : `Состав обновлён: ${j.changes}`, true);
+        if (j.warning) setTimeout(() => toast(`Внимание: ${j.warning}`), 1500);
         loadTeams();
       });
+  }
+  function matchMessageDialog(m) {
+    openMatchDialog(`Матч #${m.no}: сообщение командам`, `${vs(m)}. Бот отправит текст обоим капитанам.`,
+      [field("mdMsg", "Текст", "text", "", { required: true, maxLength: 1000, autocomplete: "off", placeholder: "Например: ждём вас в лобби, 5 минут до техпоражения" })],
+      async () => { await send(`/matches/${m.id}/message`, "POST", { text: $("mdMsg").value }); toast("Сообщение отправлено обоим капитанам", true); });
   }
   function roundDialog(roundNo, title) {
     openMatchDialog(`${title}: время всех матчей`,
@@ -874,6 +927,7 @@
       for (const a of admins) {
         const tr = el("tr");
         const name = el("td"); name.append(el("b", null, a.login)); if (a.is_owner) name.append(el("span", "badge", "главный"));
+        if (a.is_judge) name.append(el("span", "badge", "судья"));
         tr.append(name);
         const st = el("td"); st.append(el("span", "badge " + (a.active ? "ok" : "off"), a.active ? "активен" : "отключён")); tr.append(st);
         tr.append(el("td", null, a.twofa ? "включён" : "выключен"), el("td", null, a.created));
@@ -881,6 +935,10 @@
         if (!a.is_owner) {
           act.append(
             btn("Изменить", "", () => toggleEdit(tr, a)),
+            btn(a.is_judge ? "Сделать админом" : "Сделать судьёй", "", async () => {
+              try { await send(`/admins/${a.id}`, "PATCH", { judge: !a.is_judge }); toast(a.is_judge ? "Теперь это обычный администратор" : "Теперь это судья: результаты, время, лобби и заметки", true); loadAdmins(); }
+              catch (e) { toast(e.message); }
+            }),
             btn(a.active ? "Отключить" : "Включить", "", async () => {
               try { await send(`/admins/${a.id}`, "PATCH", { active: !a.active }); toast(a.active ? "Администратор отключён" : "Администратор включён", true); loadAdmins(); }
               catch (e) { toast(e.message); }

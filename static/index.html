@@ -244,6 +244,11 @@
         <div id="seatsBar"></div>
       </div>
 
+      <div class="my-card hidden" id="waitCard" aria-live="polite">
+        <h4>Вы в листе ожидания</h4>
+        <p id="waitText"></p>
+        <small>Если место освободится, организаторы переведут команду в турнир, и бот сразу напишет.</small>
+      </div>
       <div class="mine hidden" id="mine">
         <h3 class="gold-text" id="mineName"></h3>
         <p class="place" id="minePlace"></p>
@@ -552,9 +557,10 @@
     $("stepYt").classList.toggle("done", done.yt);
     $("stepSp").classList.toggle("done", done.sp);
     const ready = (!need.tg || done.tg) && (!need.yt || done.yt) && (!need.sp || done.sp);
-    if (state.open) {
+    if (state.open || state.waitlist) {
       $("startBtn").disabled = !ready;
-      $("startBtn").querySelector("span").textContent = ready ? "Начать регистрацию" : "Сначала выполните условия";
+      $("startBtn").querySelector("span").textContent = !ready ? "Сначала выполните условия"
+        : state.waitlist ? "Записаться в резерв" : "Начать регистрацию";
     }
   }
   function renderSteps(req) {
@@ -695,11 +701,27 @@
 
   function renderHome(j) {
     state = j;
-    if (!j.my_team && j.open) renderSteps(j.requirements);
+    if (!j.my_team && !j.my_waitlist && (j.open || j.waitlist)) renderSteps(j.requirements);
     const locked = j.bracket_state === "locked";
     $("bracketBtn").disabled = !locked;
     $("bracketBtnText").textContent = locked ? "Сетка турнира" : "Сетка появится после жеребьёвки";
     if (j.my_team) return showMine(j.my_team);
+    if (j.my_waitlist) {
+      $("waitCard").classList.remove("hidden");
+      $("waitText").textContent = `Команда «${j.my_waitlist.team_name}», номер ${j.my_waitlist.pos} в очереди.`;
+      $("homeTitle").textContent = "Вы в резерве";
+      $("homeSub").textContent = "Ждём свободное место";
+      ["homeInfo", "startBtn"].forEach((id) => $(id).classList.add("hidden"));
+      document.querySelector(".or").classList.add("hidden");
+      return;
+    }
+    if (j.waitlist) {
+      $("homeTitle").textContent = "Все места заняты";
+      $("homeSub").textContent = j.waiting ? `В листе ожидания: ${j.waiting}` : "Можно записаться в резерв";
+      $("homeInfoText").textContent = "Заполните заявку как обычно: команда встанет в очередь резерва. Если место освободится, организаторы переведут её в турнир.";
+      $("submit").querySelector(".btn-text").textContent = "Записаться в резерв";
+      return;
+    }
     if (!j.open) {
       $("homeTitle").textContent = "Регистрация закрыта";
       $("homeSub").textContent = locked ? "Сетка готова — смотрите, с кем играете" : "Организаторы готовят сетку";
@@ -813,10 +835,16 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Проверьте поля формы");
       haptic("success");
-      renderSeats(j.total, j.max_teams);
       $("vTeam").textContent = $("team_name").value.trim();
-      $("vSeat").innerHTML = `Команда в сетке. Место <b></b> из <b></b>`;
-      const bs = $("vSeat").querySelectorAll("b"); bs[0].textContent = j.place; bs[1].textContent = j.max_teams;
+      if (j.waitlist) {
+        $("vTitle").textContent = "РЕЗЕРВ";
+        $("vSeat").innerHTML = `Все места заняты. Вы в листе ожидания: номер <b></b>.<br>Если место освободится, бот сразу напишет.`;
+        $("vSeat").querySelector("b").textContent = j.waitlist;
+      } else {
+        renderSeats(j.total, j.max_teams);
+        $("vSeat").innerHTML = `Команда в сетке. Место <b></b> из <b></b>`;
+        const bs = $("vSeat").querySelectorAll("b"); bs[0].textContent = j.place; bs[1].textContent = j.max_teams;
+      }
       $("victory").classList.add("show");
       $("vClose").focus();
     } catch (err) {

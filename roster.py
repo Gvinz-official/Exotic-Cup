@@ -30,10 +30,16 @@ def validate_roster(data) -> dict:
         raise ValueError("Нужно ровно 5 игроков основного состава")
     if not isinstance(subs, list) or len(subs) > MAX_SUBS:
         raise ValueError(f"Запасных не больше {MAX_SUBS}")
-    return {
+    roster = {
         "main": [{"lane": code, **_player(raw, name)} for (code, name), raw in zip(LANES, main)],
         "subs": [_player(raw, f"Запасной {i + 1}") for i, raw in enumerate(subs)],
     }
+    seen = set()
+    for p in roster["main"] + roster["subs"]:
+        if p["game_id"] in seen:
+            raise ValueError(f"Игровой ID {p['game_id']} указан дважды")
+        seen.add(p["game_id"])
+    return roster
 
 
 def clean_text(value, lo: int, hi: int, label: str) -> str:
@@ -80,3 +86,31 @@ def roster_changes(old: dict, new: dict) -> str:
         same_nick = bool(a and b and a.get("nick") == b.get("nick"))
         out.append(f"{name}: {label(a, same_nick)} → {label(b, same_nick)}")
     return "; ".join(out) or "без изменений"
+
+
+def _players(team: dict) -> list[dict]:
+    pl = team.get("players") or {}
+    return [p for p in (pl.get("main") or []) + (pl.get("subs") or []) if isinstance(p, dict) and p.get("game_id")]
+
+
+def duplicate_ids(teams: list[dict]) -> list[dict]:
+    """Игровые ID, которые стоят сразу в нескольких командах."""
+    seen: dict[str, list[dict]] = {}
+    for t in teams:
+        for p in _players(t):
+            seen.setdefault(str(p["game_id"]), []).append({"team_id": t["id"], "team_name": t["team_name"],
+                                                         "nick": p.get("nick", "")})
+    return [{"game_id": gid, "entries": e} for gid, e in sorted(seen.items())
+            if len({x["team_id"] for x in e}) > 1]
+
+
+def clashes(roster: dict, teams: list[dict], skip_team: int | None = None) -> list[str]:
+    """Кто из нового состава уже заявлен в другой команде — для предупреждения админам."""
+    owner = {}
+    for t in teams:
+        if t["id"] == skip_team:
+            continue
+        for p in _players(t):
+            owner.setdefault(str(p["game_id"]), t["team_name"])
+    return [f"{p['nick']} (ID {p['game_id']}) уже в «{owner[str(p['game_id'])]}»"
+            for p in _players({"players": roster}) if str(p["game_id"]) in owner]

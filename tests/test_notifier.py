@@ -221,3 +221,49 @@ def test_youtube_rejects_userinfo_and_backslash():
     for bad in ("https://evil.com\\@youtube.com/x", "https://user@youtube.com/x"):
         with pytest.raises(ValueError):
             normalize_youtube(bad)
+
+
+def arow(**kw):
+    base = dict(match_id=9, match_no=4, round=1, total_rounds=2, team_a_name="Alpha", team_b_name="Beta",
+                starts_at=NOW + timedelta(hours=1), lobby_code=None, alert_late=None, alert_lobby=None, fp="fp1")
+    base.update(kw)
+    return base
+
+
+def test_admin_alert_items_lobby_and_late():
+    from notifier import alert_items
+    start = NOW + timedelta(hours=1)
+    items = alert_items([arow(starts_at=start)], NOW)
+    assert [(i.kind, i.due) for i in items] == [("nolobby", start - timedelta(minutes=15)), ("late", start + timedelta(minutes=30))]
+    assert [i.kind for i in alert_items([arow(starts_at=start, lobby_code="X")], NOW)] == ["late"]
+    assert alert_items([arow(starts_at=start, lobby_code="X", alert_late="fp1")], NOW) == []
+    # перенос матча: другой отпечаток — напоминание снова в силе
+    assert [i.kind for i in alert_items([arow(starts_at=start, lobby_code="X", alert_late="old")], NOW)] == ["late"]
+    # матч уже начался без лобби: про лобби не пишем, остаётся «нет результата»
+    assert [i.kind for i in alert_items([arow(starts_at=NOW - timedelta(minutes=5))], NOW)] == ["late"]
+
+
+def test_notifier_sends_admin_alerts_once_and_marks():
+    class AStore(FakeStore):
+        def __init__(self, alerts):
+            super().__init__([])
+            self.alerts, self.amarks = alerts, []
+
+        def admin_alert_queue(self):
+            return [a for a in self.alerts if (a["match_id"], "late") not in {(m, k) for m, k, _ in self.amarks}]
+
+        def admin_alert_mark(self, match_id, kind, fp):
+            self.amarks.append((match_id, kind, fp))
+
+    store = AStore([arow(starts_at=NOW - timedelta(minutes=40), lobby_code="X")])
+    told = []
+    n = Notifier(store, lambda *a: True, clock=lambda: NOW, admin_send=told.append)
+    n.process()
+    assert store.amarks == [(9, "late", "fp1")] and "Матч #4" in told[0] and "Alpha vs Beta" in told[0]
+    n.process()
+    assert len(told) == 1
+
+
+def test_notifier_without_admin_send_ignores_alerts():
+    store = FakeStore([])
+    assert Notifier(store, lambda *a: True, clock=lambda: NOW).process() is None

@@ -11,16 +11,16 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 log = logging.getLogger("exotic.db")
 
-_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404, "EC006": 409,
+_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404, "EC006": 409, "EC007": 409, "EC008": 409,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
           "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422}
 
 
 class DbError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, code: str | None = None):
         super().__init__(message)
-        self.status, self.message = status, message
+        self.status, self.message, self.code = status, message, code
 
 
 def _connect():
@@ -47,7 +47,7 @@ def _call(sql: str, params: tuple = ()) -> list[dict]:
         except psycopg.Error as exc:
             code = getattr(exc, "sqlstate", None)
             if code in _CODES:
-                raise DbError(_CODES[code], exc.diag.message_primary or "Ошибка") from exc
+                raise DbError(_CODES[code], exc.diag.message_primary or "Ошибка", code) from exc
             if code == "23505":
                 raise DbError(409, "Такая команда уже зарегистрирована") from exc
             if code == "23514":
@@ -257,3 +257,51 @@ def roster_request_close(team_id: int) -> dict | None:
 
 def tournament_reset(actor_id: int) -> None:
     _call("SELECT tournament_reset(%s)", (actor_id,))
+
+
+# ---------- судья, заметки, лист ожидания, напоминания админам ----------
+
+def admin_set_judge(actor_id: int, admin_id: int, judge: bool) -> None:
+    _call("SELECT admin_set_judge(%s, %s, %s)", (actor_id, admin_id, judge))
+
+
+def team_notes() -> dict[int, str]:
+    return {r["team_id"]: r["note"] for r in _call("SELECT * FROM team_notes()")}
+
+
+def set_team_note(team_id: int, note: str) -> None:
+    _call("SELECT set_team_note(%s, %s)", (team_id, note))
+
+
+def waitlist_count() -> int:
+    return _call("SELECT waitlist_count() AS n")[0]["n"]
+
+
+def waitlist_join(team_name: str, captain: str, contact: str, players: dict,
+                  tg_id: int, tg_username: str | None) -> int:
+    return _call("SELECT waitlist_join(%s, %s, %s, %s, %s, %s) AS pos",
+                 (team_name, captain, contact, Jsonb(players), tg_id, tg_username or ""))[0]["pos"]
+
+
+def waitlist_list() -> list[dict]:
+    return _call("SELECT * FROM waitlist_list()")
+
+
+def waitlist_mine(tg_id: int) -> dict | None:
+    return _one(_call("SELECT * FROM waitlist_mine(%s)", (tg_id,)))
+
+
+def waitlist_promote(entry_id: int) -> dict:
+    return _call("SELECT * FROM waitlist_promote(%s)", (entry_id,))[0]
+
+
+def waitlist_remove(entry_id: int) -> dict:
+    return _call("SELECT * FROM waitlist_remove(%s)", (entry_id,))[0]
+
+
+def admin_alert_queue() -> list[dict]:
+    return _call("SELECT * FROM admin_alert_queue()")
+
+
+def admin_alert_mark(match_id: int, kind: str, fp: str) -> None:
+    _call("SELECT admin_alert_mark(%s, %s, %s)", (match_id, kind, fp))

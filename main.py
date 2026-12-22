@@ -24,7 +24,7 @@ import keepalive  # noqa: E402
 import notify  # noqa: E402
 import overlay  # noqa: E402
 from notifier import Notifier  # noqa: E402
-from roster import clean_text, validate_roster  # noqa: E402
+from roster import clashes, clean_text, validate_roster  # noqa: E402
 import captain  # noqa: E402
 import time as _time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
@@ -55,7 +55,8 @@ admins = AdminService(db, SECRET, lambda chat, code, purpose:
                       notify.send_code(BOT_TOKEN, chat, code, purpose))
 
 
-notifier = Notifier(db, lambda chat, text: notify.send_text(BOT_TOKEN, chat, text))
+notifier = Notifier(db, lambda chat, text: notify.send_text(BOT_TOKEN, chat, text),
+                    admin_send=lambda text: notify.send(BOT_TOKEN, ADMIN_CHAT_IDS, text) if ADMIN_CHAT_IDS else None)
 
 
 async def bootstrap_owner() -> None:
@@ -184,21 +185,28 @@ def captain_view(team: dict, bracket_state: str) -> dict:
     return view
 
 
+def tournament_state() -> dict:
+    return {**db.info(), "waiting": db.waitlist_count()}
+
+
 @app.post("/api/status")
 def api_status(data: StatusIn):
-    st = status_cache.get(db.info)
-    my_team = None
+    st = status_cache.get(tournament_state)
+    my_team = my_wait = None
     if data.init_data:
         try:
             user = verify_init_data(data.init_data, BOT_TOKEN)
             team = db.team_by_tg(int(user["id"]))
             my_team = captain_view(team, st["bracket_state"]) if team else None
+            my_wait = None if team else db.waitlist_mine(int(user["id"]))
         except ValueError:
             pass
-    is_open = st["registration_open"] and st["bracket_state"] == "none" and st["taken"] < st["max_teams"]
+    accepting = st["registration_open"] and st["bracket_state"] == "none"
+    is_open = accepting and st["taken"] < st["max_teams"] and not st["waiting"]
     return {"taken": st["taken"], "max_teams": st["max_teams"], "open": is_open,
+            "waitlist": accepting and not is_open, "waiting": st["waiting"],
             "registration_open": st["registration_open"], "bracket_state": st["bracket_state"],
-            "my_team": my_team, "requirements": requirements()}
+            "my_team": my_team, "my_waitlist": my_wait, "requirements": requirements()}
 
 
 class RosterRequestIn(BaseModel):
@@ -353,8 +361,24 @@ def api_register(data: Registration, bg: BackgroundTasks):
     channel = requirements()["telegram"]
     if channel and notify.channel_member(BOT_TOKEN, channel, tg_id) is False:
         raise HTTPException(403, f"Подпишитесь на канал {channel} и нажмите «Проверить»")
-    res = db.register(team_name, captain, contact, players, tg_id, user.get("username"))
+    try:
+        res = db.register(team_name, captain, contact, players, tg_id, user.get("username"))
+    except db.DbError as exc:
+        if exc.code != "EC001":
+            raise
+        pos = db.waitlist_join(team_name, captain, contact, players, tg_id, user.get("username"))
+        clear_public_caches()
+        bg.add_task(notify.send_text, BOT_TOKEN, tg_id,
+                    f"🕒 Все места заняты, команда «{team_name}» в листе ожидания: номер {pos}.\n"
+                    "Если место освободится, организаторы переведут вас в турнир, и я сразу напишу.")
+        bg.add_task(notify_admin, f"🕒 Лист ожидания #{pos}: {team_name} (капитан {captain}, {contact})")
+        return {"ok": True, "waitlist": pos}
     clear_public_caches()
+    teams_all = db.list_teams()
+    mine = next((t["id"] for t in teams_all if t["tg_id"] == tg_id), None)
+    dupes = clashes(players, teams_all, skip_team=mine)
+    if dupes:
+        bg.add_task(notify_admin, f"⚠️ В заявке «{team_name}» игроки уже есть в других командах:\n" + "\n".join(dupes))
     bg.add_task(mirror_new_team, tg_id)
     bg.add_task(notify.send_text, BOT_TOKEN, tg_id,
                 f"✅ Команда «{team_name}» зарегистрирована на Exotic Cup!\n"

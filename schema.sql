@@ -72,7 +72,11 @@ BEGIN
     END IF;
     SELECT value::int INTO v_max FROM settings WHERE key = 'max_teams';
     SELECT count(*) INTO v_total FROM teams;
-    IF v_total >= v_max THEN
+    IF to_regclass('waitlist') IS NOT NULL AND EXISTS (SELECT 1 FROM waitlist w WHERE w.tg_id = p_tg_id) THEN
+        RAISE EXCEPTION 'Вы уже в листе ожидания' USING ERRCODE = 'EC007';
+    END IF;
+    -- очередь резерва не пуста — новые заявки идут за ней, а не на освободившееся место
+    IF v_total >= v_max OR (to_regclass('waitlist') IS NOT NULL AND EXISTS (SELECT 1 FROM waitlist)) THEN
         RAISE EXCEPTION 'Все места заняты' USING ERRCODE = 'EC001';
     END IF;
     IF EXISTS (SELECT 1 FROM teams t WHERE lower(btrim(t.team_name)) = lower(v_name)) THEN
@@ -183,6 +187,7 @@ CREATE TABLE IF NOT EXISTS admins (
     CONSTRAINT admins_twofa_needs_chat CHECK (NOT twofa OR tg_chat_id IS NOT NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS admins_login_uniq ON admins (login);
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS is_judge boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS admins_one_owner ON admins (is_owner) WHERE is_owner;
 
 CREATE TABLE IF NOT EXISTS admin_codes (
@@ -229,28 +234,33 @@ BEGIN
     END IF;
 END $$;
 
-CREATE OR REPLACE FUNCTION admin_by_login(p_login text)
+-- Набор колонок дополнен is_judge, поэтому функции пересоздаются (права выдаются ниже).
+DROP FUNCTION IF EXISTS admin_by_login(text);
+DROP FUNCTION IF EXISTS admin_by_id(bigint);
+DROP FUNCTION IF EXISTS admin_list();
+
+CREATE FUNCTION admin_by_login(p_login text)
 RETURNS TABLE (id bigint, login text, pw_hash text, is_owner boolean, active boolean,
-               tg_chat_id bigint, twofa boolean, session_version int)
+               tg_chat_id bigint, twofa boolean, session_version int, is_judge boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-    SELECT a.id, a.login, a.pw_hash, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version
+    SELECT a.id, a.login, a.pw_hash, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version, a.is_judge
     FROM admins a WHERE a.login = lower(btrim(p_login));
 $$;
 
-CREATE OR REPLACE FUNCTION admin_by_id(p_id bigint)
+CREATE FUNCTION admin_by_id(p_id bigint)
 RETURNS TABLE (id bigint, login text, is_owner boolean, active boolean,
-               tg_chat_id bigint, twofa boolean, session_version int)
+               tg_chat_id bigint, twofa boolean, session_version int, is_judge boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-    SELECT a.id, a.login, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version
+    SELECT a.id, a.login, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version, a.is_judge
     FROM admins a WHERE a.id = p_id;
 $$;
 
-CREATE OR REPLACE FUNCTION admin_list()
+CREATE FUNCTION admin_list()
 RETURNS TABLE (id bigint, login text, is_owner boolean, active boolean, twofa boolean,
-               created text)
+               created text, is_judge boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT a.id, a.login, a.is_owner, a.active, a.twofa,
-           to_char(a.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI')
+           to_char(a.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'), a.is_judge
     FROM admins a ORDER BY a.is_owner DESC, a.id;
 $$;
 
@@ -886,6 +896,9 @@ BEGIN
     PERFORM pg_advisory_xact_lock(4242);
     DELETE FROM matches;
     DELETE FROM roster_requests;
+    IF to_regclass('waitlist') IS NOT NULL THEN
+        EXECUTE 'DELETE FROM waitlist';
+    END IF;
     DELETE FROM teams;
     PERFORM setval('teams_id_seq', 1, false);
     UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
@@ -899,3 +912,172 @@ REVOKE ALL ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
 GRANT EXECUTE ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
     roster_request_put(bigint, text), roster_request_mine(bigint), roster_request_list(),
     roster_request_close(bigint), tournament_reset(bigint) TO exotic_app;
+
+-- =====================================================================
+-- Судья, заметки к командам, лист ожидания, напоминания админам о матчах.
+-- EC007 уже в листе ожидания, EC008 сетка уже собрана.
+-- =====================================================================
+CREATE OR REPLACE FUNCTION admin_set_judge(p_actor bigint, p_id bigint, p_judge boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM _require_owner(p_actor);
+    IF NOT EXISTS (SELECT 1 FROM admins WHERE id = p_id) THEN
+        RAISE EXCEPTION 'Администратор не найден' USING ERRCODE = 'EC023';
+    END IF;
+    IF EXISTS (SELECT 1 FROM admins WHERE id = p_id AND is_owner) THEN
+        RAISE EXCEPTION 'Главный администратор не может быть судьёй' USING ERRCODE = 'EC021';
+    END IF;
+    UPDATE admins SET is_judge = COALESCE(p_judge, false) WHERE id = p_id;
+END $$;
+
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS admin_note text CHECK (char_length(admin_note) <= 500);
+
+CREATE OR REPLACE FUNCTION team_notes() RETURNS TABLE (team_id bigint, note text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT t.id, t.admin_note FROM teams t WHERE t.admin_note IS NOT NULL;
+$$;
+
+CREATE OR REPLACE FUNCTION set_team_note(p_id bigint, p_note text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    UPDATE teams SET admin_note = NULLIF(left(btrim(COALESCE(p_note, '')), 500), '') WHERE id = p_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Команда не найдена' USING ERRCODE = 'EC005';
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS waitlist (
+    id          bigserial PRIMARY KEY,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    team_name   text   NOT NULL CHECK (char_length(team_name) BETWEEN 2 AND 40),
+    captain     text   NOT NULL CHECK (char_length(captain) BETWEEN 2 AND 60),
+    contact     text   NOT NULL CHECK (char_length(contact) BETWEEN 3 AND 60),
+    players     jsonb  NOT NULL,
+    tg_id       bigint NOT NULL UNIQUE,
+    tg_username text
+);
+CREATE UNIQUE INDEX IF NOT EXISTS waitlist_name_uniq ON waitlist (lower(btrim(team_name)));
+REVOKE ALL ON waitlist FROM PUBLIC;
+REVOKE ALL ON SEQUENCE waitlist_id_seq FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION waitlist_count() RETURNS int
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT count(*)::int FROM waitlist;
+$$;
+
+CREATE OR REPLACE FUNCTION waitlist_join(p_team text, p_captain text, p_contact text, p_players jsonb,
+                                         p_tg_id bigint, p_tg_username text) RETURNS int
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_name text := btrim(p_team);
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    IF COALESCE((SELECT value FROM settings WHERE key = 'registration_open'), '1') <> '1'
+       OR _bracket_state() <> 'none' THEN
+        RAISE EXCEPTION 'Регистрация закрыта' USING ERRCODE = 'EC035';
+    END IF;
+    IF EXISTS (SELECT 1 FROM teams t WHERE t.tg_id = p_tg_id) THEN
+        RAISE EXCEPTION 'Вы уже зарегистрировали команду' USING ERRCODE = 'EC003';
+    END IF;
+    IF EXISTS (SELECT 1 FROM waitlist w WHERE w.tg_id = p_tg_id) THEN
+        RAISE EXCEPTION 'Вы уже в листе ожидания' USING ERRCODE = 'EC007';
+    END IF;
+    IF EXISTS (SELECT 1 FROM teams t WHERE lower(btrim(t.team_name)) = lower(v_name))
+       OR EXISTS (SELECT 1 FROM waitlist w WHERE lower(btrim(w.team_name)) = lower(v_name)) THEN
+        RAISE EXCEPTION 'Команда с таким названием уже есть' USING ERRCODE = 'EC002';
+    END IF;
+    IF (SELECT count(*) FROM waitlist) >= 100 THEN
+        RAISE EXCEPTION 'Лист ожидания заполнен' USING ERRCODE = 'EC001';
+    END IF;
+    INSERT INTO waitlist (team_name, captain, contact, players, tg_id, tg_username)
+    VALUES (v_name, btrim(p_captain), btrim(p_contact), p_players, p_tg_id, NULLIF(p_tg_username, ''));
+    RETURN (SELECT count(*)::int FROM waitlist);
+END $$;
+
+CREATE OR REPLACE FUNCTION waitlist_list()
+RETURNS TABLE (id bigint, pos int, created text, team_name text, captain text, contact text,
+               players jsonb, tg_id bigint, tg_username text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT w.id, (row_number() OVER (ORDER BY w.id))::int,
+           to_char(w.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'),
+           w.team_name, w.captain, w.contact, w.players, w.tg_id, w.tg_username
+    FROM waitlist w ORDER BY w.id;
+$$;
+
+CREATE OR REPLACE FUNCTION waitlist_mine(p_tg bigint) RETURNS TABLE (pos int, team_name text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT l.pos, l.team_name FROM waitlist_list() l WHERE l.tg_id = p_tg;
+$$;
+
+-- Из резерва в турнир: только пока сетка не собрана и есть свободное место.
+CREATE OR REPLACE FUNCTION waitlist_promote(p_id bigint) RETURNS TABLE (tg_id bigint, team_name text, place int)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE w waitlist;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    SELECT * INTO w FROM waitlist WHERE id = p_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Команды нет в листе ожидания' USING ERRCODE = 'EC005';
+    END IF;
+    IF _bracket_state() <> 'none' THEN
+        RAISE EXCEPTION 'Сетка уже собрана: добавить команду нельзя' USING ERRCODE = 'EC008';
+    END IF;
+    IF (SELECT count(*) FROM teams) >= (SELECT value::int FROM settings WHERE key = 'max_teams') THEN
+        RAISE EXCEPTION 'Мест нет: удалите команду или увеличьте лимит' USING ERRCODE = 'EC001';
+    END IF;
+    DELETE FROM waitlist WHERE id = p_id;
+    INSERT INTO teams (team_name, captain, contact, players, tg_id, tg_username)
+    VALUES (w.team_name, w.captain, w.contact, w.players, w.tg_id, w.tg_username);
+    RETURN QUERY SELECT w.tg_id, w.team_name, (SELECT count(*)::int FROM teams);
+END $$;
+
+CREATE OR REPLACE FUNCTION waitlist_remove(p_id bigint) RETURNS TABLE (tg_id bigint, team_name text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    RETURN QUERY DELETE FROM waitlist w WHERE w.id = p_id RETURNING w.tg_id, w.team_name;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Команды нет в листе ожидания' USING ERRCODE = 'EC005';
+    END IF;
+END $$;
+
+-- Напоминания админам: отпечаток = время начала, перенос матча снова включает напоминание.
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS alert_late text;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS alert_lobby text;
+
+CREATE OR REPLACE FUNCTION admin_alert_queue()
+RETURNS TABLE (match_id bigint, match_no int, round int, total_rounds int, team_a_name text, team_b_name text,
+               starts_at timestamptz, lobby_code text, alert_late text, alert_lobby text, fp text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    WITH numbered AS (
+        SELECT m, (row_number() OVER (ORDER BY m.round, m.slot))::int AS no,
+               (SELECT max(x.round) FROM matches x)::int AS total
+        FROM matches m
+    )
+    SELECT (n.m).id, n.no, (n.m).round, n.total, a.team_name, b.team_name, (n.m).starts_at, (n.m).lobby_code,
+           (n.m).alert_late, (n.m).alert_lobby, (n.m).starts_at::text
+    FROM numbered n
+    JOIN teams a ON a.id = (n.m).team_a
+    JOIN teams b ON b.id = (n.m).team_b
+    WHERE _bracket_state() = 'locked' AND (n.m).starts_at IS NOT NULL AND (n.m).winner IS NULL
+    ORDER BY (n.m).starts_at;
+$$;
+
+CREATE OR REPLACE FUNCTION admin_alert_mark(p_match bigint, p_kind text, p_fp text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF p_kind = 'late' THEN
+        UPDATE matches SET alert_late = p_fp WHERE id = p_match;
+    ELSIF p_kind = 'lobby' THEN
+        UPDATE matches SET alert_lobby = p_fp WHERE id = p_match;
+    ELSE
+        RAISE EXCEPTION 'Неизвестное напоминание' USING ERRCODE = 'EC040';
+    END IF;
+END $$;
+
+REVOKE ALL ON FUNCTION admin_set_judge(bigint, bigint, boolean), team_notes(), set_team_note(bigint, text),
+    waitlist_count(), waitlist_join(text, text, text, jsonb, bigint, text), waitlist_list(), waitlist_mine(bigint),
+    waitlist_promote(bigint), waitlist_remove(bigint), admin_alert_queue(), admin_alert_mark(bigint, text, text)
+    FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_set_judge(bigint, bigint, boolean), team_notes(), set_team_note(bigint, text),
+    waitlist_count(), waitlist_join(text, text, text, jsonb, bigint, text), waitlist_list(), waitlist_mine(bigint),
+    waitlist_promote(bigint), waitlist_remove(bigint), admin_alert_queue(), admin_alert_mark(bigint, text, text)
+    TO exotic_app;

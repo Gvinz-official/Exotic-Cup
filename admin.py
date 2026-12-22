@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 import db
 from bracket import shape_bracket
-from roster import roster_changes, validate_roster
+from roster import clashes, duplicate_ids, roster_changes, validate_roster
 import captain
 from bracket import round_title
 from settings_rules import normalize_channel, normalize_youtube
@@ -56,10 +56,19 @@ class AdminPatchIn(BaseModel):
     password: str | None = Field(default=None, max_length=200)
     active: bool | None = None
     reset_2fa: bool | None = None
+    judge: bool | None = None
 
 
 class LimitIn(BaseModel):
     max_teams: int = Field(ge=1, le=1000)
+
+
+class NoteIn(BaseModel):
+    note: str = Field(default="", max_length=500)
+
+
+class MatchMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
 
 
 class BroadcastIn(BaseModel):
@@ -140,6 +149,12 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         except AuthError as exc:
             fail(exc)
 
+    def manager(admin: dict = Depends(me)) -> dict:
+        """Всё, кроме судейских действий: судья не удаляет, не меняет составы и не рассылает."""
+        if admin.get("is_judge"):
+            raise HTTPException(403, "Судье это недоступно")
+        return admin
+
     def owner(admin: dict = Depends(me)) -> dict:
         if not admin["is_owner"]:
             raise HTTPException(403, "Это может только главный администратор")
@@ -205,7 +220,8 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.get(base + "/api/me")
     def profile(admin: dict = Depends(me)):
-        return {k: admin[k] for k in ("id", "login", "is_owner", "twofa", "tg_chat_id")}
+        return {**{k: admin[k] for k in ("id", "login", "is_owner", "twofa", "tg_chat_id")},
+                "is_judge": bool(admin.get("is_judge"))}
 
     @r.post(base + "/api/me/password")
     def change_password(data: PasswordIn, admin: dict = Depends(me)):
@@ -265,9 +281,15 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     def update_admin(data: AdminPatchIn, admin_id: int = Path(ge=1, le=2**62),
                      actor: dict = Depends(owner)):
         try:
-            svc.update_admin(actor, admin_id, data.login, data.password, data.active, data.reset_2fa)
+            if data.login is not None or data.password is not None or data.active is not None or data.reset_2fa:
+                svc.update_admin(actor, admin_id, data.login, data.password, data.active, data.reset_2fa)
         except AuthError as exc:
             fail(exc)
+        if data.judge is not None:
+            db.admin_set_judge(actor["id"], admin_id, data.judge)
+            target = db.admin_by_id(admin_id)
+            db.audit_add(actor["login"], "назначил судьёй" if data.judge else "снял роль судьи",
+                         target["login"] if target else f"#{admin_id}")
         return {"ok": True}
 
     @r.delete(base + "/api/admins/{admin_id}")
@@ -291,8 +313,43 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     def teams(admin: dict = Depends(me)):
         st = db.info()
         requests = db.roster_request_list()
-        return {**st, "teams": db.list_teams(), "sheets": sheets.enabled,
-                "checkin_open": db.get_settings()["checkin_open"] == "1", "requests": requests}
+        teams_all = db.list_teams()
+        notes = db.team_notes()
+        for t in teams_all:
+            t["note"] = notes.get(t["id"], "")
+        return {**st, "teams": teams_all, "sheets": sheets.enabled,
+                "checkin_open": db.get_settings()["checkin_open"] == "1", "requests": requests,
+                "duplicates": duplicate_ids(teams_all), "waitlist": db.waitlist_list(),
+                "judge": bool(admin.get("is_judge"))}
+
+    @r.put(base + "/api/teams/{team_id}/note")
+    def team_note(data: NoteIn, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        db.set_team_note(team_id, data.note)
+        name = next((t["team_name"] for t in db.list_teams() if t["id"] == team_id), f"#{team_id}")
+        db.audit_add(admin["login"], "заметка к команде", f"{name}: {data.note.strip()[:200] or '— удалена'}")
+        return {"ok": True}
+
+    # ---------- лист ожидания ----------
+
+    @r.post(base + "/api/waitlist/{entry_id}/promote")
+    def waitlist_promote(bg: BackgroundTasks, entry_id: int = Path(ge=1, le=2**62), admin: dict = Depends(manager)):
+        res = db.waitlist_promote(entry_id)
+        db.audit_add(admin["login"], "перевёл из резерва", f"{res['team_name']} → место {res['place']}")
+        on_change()
+        bg.add_task(mirror_all)
+        bg.add_task(tell_captain, res["tg_id"],
+                    f"🎉 Освободилось место! Команда «{res['team_name']}» теперь в турнире Exotic Cup (место {res['place']}).\n"
+                    "Когда назначат время матча, я пришлю сообщение.")
+        return {"ok": True, "place": res["place"]}
+
+    @r.delete(base + "/api/waitlist/{entry_id}")
+    def waitlist_remove(bg: BackgroundTasks, entry_id: int = Path(ge=1, le=2**62), admin: dict = Depends(manager)):
+        res = db.waitlist_remove(entry_id)
+        db.audit_add(admin["login"], "убрал из резерва", res["team_name"])
+        on_change()
+        bg.add_task(tell_captain, res["tg_id"],
+                    f"Команда «{res['team_name']}» убрана из листа ожидания Exotic Cup. Подробности — у организаторов.")
+        return {"ok": True}
 
     # ---------- рассылка и чек-ин ----------
 
@@ -301,7 +358,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         db.audit_add(actor, action, f"доставлено {ok}, не доставлено {fail}")
 
     @r.post(base + "/api/broadcast")
-    def broadcast(data: BroadcastIn, bg: BackgroundTasks, admin: dict = Depends(me)):
+    def broadcast(data: BroadcastIn, bg: BackgroundTasks, admin: dict = Depends(manager)):
         text = data.text.strip()
         if not text:
             raise HTTPException(422, "Напишите текст сообщения")
@@ -314,7 +371,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return {"queued": len(ids)}
 
     @r.post(base + "/api/checkin/start")
-    def checkin_start(bg: BackgroundTasks, admin: dict = Depends(me)):
+    def checkin_start(bg: BackgroundTasks, admin: dict = Depends(manager)):
         teams_all = db.list_teams()
         if not teams_all:
             raise HTTPException(409, "Пока нет ни одной команды")
@@ -329,7 +386,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return {"queued": len(msgs)}
 
     @r.post(base + "/api/checkin/stop")
-    def checkin_stop(admin: dict = Depends(me)):
+    def checkin_stop(admin: dict = Depends(manager)):
         db.checkin_stop()
         done = sum(1 for t in db.list_teams() if t["checked_in"])
         db.audit_add(admin["login"], "закрыл чек-ин", f"отметились: {done}")
@@ -339,7 +396,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     # ---------- запросы замены от капитанов ----------
 
     @r.post(base + "/api/roster-requests/{team_id}/done")
-    def request_done(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+    def request_done(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(manager)):
         res = db.roster_request_close(team_id)
         if res is None:
             raise HTTPException(404, "Команда не найдена")
@@ -350,7 +407,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return {"ok": True}
 
     @r.post(base + "/api/roster-requests/{team_id}/reject")
-    def request_reject(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+    def request_reject(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(manager)):
         res = db.roster_request_close(team_id)
         if res is None:
             raise HTTPException(404, "Команда не найдена")
@@ -363,7 +420,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     # ---------- завершение турнира ----------
 
     @r.get(base + "/api/archive.csv")
-    def archive(admin: dict = Depends(me)):
+    def archive(admin: dict = Depends(manager)):
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")
         w.writerow(HEADERS)
@@ -395,7 +452,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return {"ok": True}
 
     @r.post(base + "/api/limit")
-    def set_limit(data: LimitIn, admin: dict = Depends(me)):
+    def set_limit(data: LimitIn, admin: dict = Depends(manager)):
         old = db.status()["max_teams"]
         new = db.set_max(data.max_teams)
         db.audit_add(admin["login"], "лимит команд", f"{old} → {new}")
@@ -404,7 +461,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.delete(base + "/api/teams/{team_id}")
     def delete_team(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62),
-                    admin: dict = Depends(me)):
+                    admin: dict = Depends(manager)):
         name = next((t["team_name"] for t in db.list_teams() if t["id"] == team_id), None)
         if db.delete(team_id) is None:
             raise HTTPException(404, "Команда не найдена")
@@ -415,7 +472,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.put(base + "/api/teams/{team_id}/roster")
     def edit_roster(data: RosterIn, bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62),
-                    admin: dict = Depends(me)):
+                    admin: dict = Depends(manager)):
         try:
             players = validate_roster(data.players)
         except ValueError as exc:
@@ -432,12 +489,13 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         db.audit_add(admin["login"], "изменил состав", f"{team['team_name']}: {changes}"[:500])
         on_change()
         bg.add_task(mirror_all)
+        warning = clashes(players, db.list_teams(), skip_team=team_id)
         bg.add_task(tell_captain, team["tg_id"],
                     f"✏️ Организаторы обновили состав «{team['team_name']}».\n{changes.replace('; ', chr(10))}")
-        return {"ok": True, "changes": changes}
+        return {"ok": True, "changes": changes, "warning": "; ".join(warning)}
 
     @r.post(base + "/api/resync")
-    def resync(admin: dict = Depends(me)):
+    def resync(admin: dict = Depends(manager)):
         if not sheets.enabled:
             raise HTTPException(503, "Google Таблица не настроена")
         if not mirror_all():
@@ -445,7 +503,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return {"ok": True}
 
     @r.get(base + "/api/export.csv")
-    def export(admin: dict = Depends(me)):
+    def export(admin: dict = Depends(manager)):
         buf = io.StringIO()
         w = csv.writer(buf, delimiter=";")
         w.writerow(HEADERS)
@@ -470,7 +528,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                               None)}
 
     @r.post(base + "/api/registration")
-    def registration(data: RegistrationIn, admin: dict = Depends(me)):
+    def registration(data: RegistrationIn, admin: dict = Depends(manager)):
         before = db.info()["bracket_state"]
         state = db.set_registration(data.open)
         details = "черновик сетки удалён" if before == "draft" and state == "none" else ""
@@ -483,14 +541,14 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return shape_bracket(db.bracket_rows(), db.info()["bracket_state"])
 
     @r.post(base + "/api/bracket/build")
-    def bracket_build(admin: dict = Depends(me)):
+    def bracket_build(admin: dict = Depends(manager)):
         db.bracket_build()
         db.audit_add(admin["login"], "перемешал сетку")
         on_change()
         return shape_bracket(db.bracket_rows(), "draft")
 
     @r.post(base + "/api/bracket/lock")
-    def bracket_lock(data: LockIn, admin: dict = Depends(me)):
+    def bracket_lock(data: LockIn, admin: dict = Depends(manager)):
         db.bracket_lock(data.token)
         pairs = [f"{m['team_a_name'] or '—'} vs {m['team_b_name'] or 'пропуск'}"
                  for m in db.bracket_rows() if m["round"] == 1]
@@ -531,7 +589,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return db.get_settings()
 
     @r.post(base + "/api/settings")
-    def save_settings(data: SettingsIn, admin: dict = Depends(me)):
+    def save_settings(data: SettingsIn, admin: dict = Depends(manager)):
         try:
             channel, youtube = normalize_channel(data.tg_channel), normalize_youtube(data.youtube_url)
             sponsor = normalize_youtube(data.youtube_sponsor)
@@ -581,6 +639,24 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                      f"раунд {round_no}: {len(ready)} матч(ей) с {data.starts_at.replace('T', ' ')}, шаг {data.interval} мин")
         on_change()
         return {**shape_bracket(db.bracket_rows(), "locked"), "scheduled": len(ready)}
+
+    @r.post(base + "/api/matches/{match_id}/message")
+    def match_message(data: MatchMessageIn, bg: BackgroundTasks, match_id: int = Path(ge=1, le=2**62),
+                      admin: dict = Depends(me)):
+        text = data.text.strip()
+        if not text:
+            raise HTTPException(422, "Напишите текст сообщения")
+        rows = db.bracket_rows()
+        row = next((x for x in rows if x["id"] == match_id), None)
+        if row is None or row["team_a"] is None or row["team_b"] is None:
+            raise HTTPException(409, "В матче ещё нет обеих команд")
+        caps = {t["id"]: t["tg_id"] for t in db.list_teams()}
+        no = sorted(rows, key=lambda x: (x["round"], x["slot"])).index(row) + 1
+        msg = f"📣 Матч #{no}: {row['team_a_name']} vs {row['team_b_name']}\n\n{text}"
+        db.audit_add(admin["login"], "сообщение командам матча", f"#{no}: {text[:200]}")
+        bg.add_task(_deliver, [(caps[row["team_a"]], msg, None), (caps[row["team_b"]], msg, None)],
+                    admin["login"], f"сообщение матча #{no}: итог")
+        return {"ok": True}
 
     @r.post(base + "/api/matches/{match_id}/lobby")
     def match_lobby(data: LobbyIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):

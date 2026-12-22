@@ -7,13 +7,13 @@ def p(nick="Player", gid="123456789", server="1234"):
 
 
 def test_team_to_row_columns():
-    roster = validate_roster({"main": [p(f"N{i}x") for i in range(5)], "subs": [p("Sub")]})
+    roster = validate_roster({"main": [p(f"N{i}x", f"12345678{i}") for i in range(5)], "subs": [p("Sub", "123456789")]})
     team = {"place": 3, "created": "03.12.2026 17:40", "team_name": "Alpha", "captain": "Cap",
             "contact": "@cap", "players": roster, "tg_id": 777, "tg_username": None}
     row = team_to_row(team)
     assert len(row) == len(HEADERS)
     assert row[:5] == [3, "03.12.2026 17:40", "Alpha", "Cap", "@cap"]
-    assert row[5] == "N0x · 123456789 (1234)"
+    assert row[5] == "N0x · 123456780 (1234)"
     assert row[10] == "Sub · 123456789 (1234)"
     assert row[11] == ""
     assert row[12] == "777"
@@ -79,7 +79,7 @@ class FakeWs:
 
 
 def _team():
-    roster = validate_roster({"main": [p(f"N{i}x") for i in range(5)], "subs": []})
+    roster = validate_roster({"main": [p(f"N{i}x", f"12345678{i}") for i in range(5)], "subs": []})
     return {"place": 1, "created": "03.12.2026 17:40", "team_name": "Alpha", "captain": "Cap",
             "contact": "@cap", "players": roster, "tg_id": 1, "tg_username": "cap"}
 

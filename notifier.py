@@ -44,6 +44,32 @@ def due_items(rows: list[dict], now: datetime) -> list[Item]:
     return sorted(items, key=lambda i: (i.due, _ORDER[i.kind]))
 
 
+LATE_AFTER = timedelta(minutes=30)
+LOBBY_BEFORE = timedelta(minutes=15)
+
+
+def alert_items(rows: list[dict], now: datetime) -> list[Item]:
+    """Напоминания админам: нет лобби за 15 минут до начала, нет результата через 30 минут после."""
+    items: list[Item] = []
+    for r in rows:
+        start = r.get("starts_at")
+        if not start:
+            continue
+        if not r.get("lobby_code") and r.get("alert_lobby") != r["fp"] and now < start:
+            items.append(Item(max(now, start - LOBBY_BEFORE), "nolobby", r))
+        if r.get("alert_late") != r["fp"]:
+            items.append(Item(max(now, start + LATE_AFTER), "late", r))
+    return sorted(items, key=lambda i: (i.due, i.kind != "nolobby"))
+
+
+def render_alert(kind: str, r: dict) -> str:
+    head = f"Матч #{r['match_no']} ({round_title(r['round'], r['total_rounds'])}): {r['team_a_name']} vs {r['team_b_name']}"
+    if kind == "nolobby":
+        return f"⚠️ {head}\nНачало в {fmt_time(r['starts_at'])}, а код лобби ещё не назначен."
+    return (f"⏳ {head}\nМатч начался в {fmt_time(r['starts_at'])}, прошло 30 минут, а результата нет. "
+            "Отметьте победителя в сетке или проверьте, что случилось.")
+
+
 def render(kind: str, r: dict) -> str:
     title = round_title(r["round"], r["total_rounds"])
     head = f"Матч #{r['match_no']} ({title})"
@@ -76,8 +102,10 @@ _FP = {"time": "fp_time", "reminder": "fp_time", "lobby": "fp_lobby", "result": 
 
 
 class Notifier:
-    def __init__(self, store, send, clock=lambda: datetime.now(timezone.utc), max_sleep: float = 6 * 3600):
+    def __init__(self, store, send, clock=lambda: datetime.now(timezone.utc), max_sleep: float = 6 * 3600,
+                 admin_send=None):
         self.store, self.send, self.clock, self.max_sleep = store, send, clock, max_sleep
+        self.admin_send = admin_send
         self._wake = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -112,6 +140,14 @@ class Notifier:
             self.store.notify_mark(r["match_id"], item.kind, status, r.get(_FP[item.kind]))
             if status == "fail":
                 log.warning("Матч #%s: «%s» доставлено не всем капитанам", r["match_no"], item.kind)
+        if self.admin_send is not None:
+            for item in alert_items(self.store.admin_alert_queue(), now):
+                if item.due > now:
+                    upcoming = item.due if upcoming is None else min(upcoming, item.due)
+                    continue
+                self.admin_send(render_alert(item.kind, item.row))
+                self.store.admin_alert_mark(item.row["match_id"], "late" if item.kind == "late" else "lobby",
+                                            item.row["fp"])
         # что-то отправили — сразу ещё один проход (новый итог после «отменён», свежие данные)
         return now if handled else upcoming
 
