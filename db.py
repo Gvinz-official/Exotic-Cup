@@ -11,7 +11,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 log = logging.getLogger("exotic.db")
 
-_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422,
+_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
           "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422}
@@ -80,6 +80,11 @@ def team_by_tg(tg_id: int) -> dict | None:
 
 def delete(team_id: int) -> int | None:
     return _call("SELECT delete_team(%s) AS tg_id", (team_id,))[0]["tg_id"]
+
+
+def update_roster(team_id: int, players: dict) -> dict | None:
+    """Новый состав; вернёт {team_name, tg_id} для сообщения капитану."""
+    return _one(_call("SELECT * FROM update_team_roster(%s, %s)", (team_id, Jsonb(players))))
 
 
 def set_max(n: int) -> int:

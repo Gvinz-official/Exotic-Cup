@@ -47,3 +47,36 @@ def clean_text(value, lo: int, hi: int, label: str) -> str:
 def format_player(p: dict) -> str:
     server = f" ({p['server']})" if p.get("server") else ""
     return f"{p['nick']} · {p['game_id']}{server}"
+
+
+def roster_changes(old: dict, new: dict) -> str:
+    """Короткое описание замен для журнала и сообщения капитану: «Лес: Old → New; …»."""
+    def label(p, show_id):
+        if not p:
+            return "—"
+        return f"{p.get('nick', '')} · {p.get('game_id', '')}" if show_id else p.get("nick", "")
+
+    names = dict(LANES)
+    pairs = []
+    old_main, new_main = (old or {}).get("main") or [], (new or {}).get("main") or []
+    for i in range(max(len(old_main), len(new_main))):
+        a = old_main[i] if i < len(old_main) else None
+        b = new_main[i] if i < len(new_main) else None
+        lane = (b or a or {}).get("lane", "")
+        pairs.append((names.get(lane, f"Игрок {i + 1}"), a, b))
+    old_subs, new_subs = (old or {}).get("subs") or [], (new or {}).get("subs") or []
+    for i in range(max(len(old_subs), len(new_subs))):
+        pairs.append((f"Запасной {i + 1}", old_subs[i] if i < len(old_subs) else None,
+                      new_subs[i] if i < len(new_subs) else None))
+
+    def key(p):
+        p = p or {}
+        return p.get("nick"), p.get("game_id"), p.get("server") or ""
+
+    out = []
+    for name, a, b in pairs:
+        if key(a) == key(b):
+            continue
+        same_nick = bool(a and b and a.get("nick") == b.get("nick"))
+        out.append(f"{name}: {label(a, same_nick)} → {label(b, same_nick)}")
+    return "; ".join(out) or "без изменений"

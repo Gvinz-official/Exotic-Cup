@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 import db
 from bracket import shape_bracket
+from roster import roster_changes, validate_roster
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
 from admin_service import CODE_TTL, SESSION_TTL, AdminService, AuthError
@@ -58,6 +59,10 @@ class LimitIn(BaseModel):
     max_teams: int = Field(ge=1, le=1000)
 
 
+class RosterIn(BaseModel):
+    players: dict
+
+
 class RegistrationIn(BaseModel):
     open: bool
 
@@ -97,7 +102,8 @@ def _csv_safe(v) -> str:
 
 
 def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secure: bool,
-                  on_change=lambda: None, channel_problem=lambda channel: None) -> APIRouter:
+                  on_change=lambda: None, channel_problem=lambda channel: None,
+                  tell_captain=lambda tg_id, text: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -288,6 +294,29 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         on_change()
         bg.add_task(mirror_all)
         return {"ok": True}
+
+    @r.put(base + "/api/teams/{team_id}/roster")
+    def edit_roster(data: RosterIn, bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62),
+                    admin: dict = Depends(me)):
+        try:
+            players = validate_roster(data.players)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        old = next((t for t in db.list_teams() if t["id"] == team_id), None)
+        if old is None:
+            raise HTTPException(404, "Команда не найдена")
+        changes = roster_changes(old["players"], players)
+        if changes == "без изменений":
+            return {"ok": True, "changes": changes}
+        team = db.update_roster(team_id, players)
+        if team is None:
+            raise HTTPException(404, "Команда не найдена")
+        db.audit_add(admin["login"], "изменил состав", f"{team['team_name']}: {changes}"[:500])
+        on_change()
+        bg.add_task(mirror_all)
+        bg.add_task(tell_captain, team["tg_id"],
+                    f"✏️ Организаторы обновили состав «{team['team_name']}».\n{changes.replace('; ', chr(10))}")
+        return {"ok": True, "changes": changes}
 
     @r.post(base + "/api/resync")
     def resync(admin: dict = Depends(me)):

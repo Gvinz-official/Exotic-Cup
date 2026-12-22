@@ -277,7 +277,8 @@ def api_register(data: Registration, bg: BackgroundTasks):
 if ADMIN_PATH:
     app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE,
                                            clear_public_caches,
-                                           lambda ch: notify.bot_channel_problem(BOT_TOKEN, ch)))
+                                           lambda ch: notify.bot_channel_problem(BOT_TOKEN, ch),
+                                           lambda tg_id, text: notify.send_text(BOT_TOKEN, tg_id, text)))
 
 
 @app.post("/tg/webhook")

@@ -762,3 +762,23 @@ GRANT EXECUTE ON FUNCTION get_settings(), set_setting(text, text),
     match_schedule(bigint, timestamptz), match_lobby(bigint, text, text, timestamptz),
     match_resend(bigint, text), notify_queue(), notify_mark(bigint, text, text, text), bracket_full(),
     match_win(bigint, bigint, boolean) TO exotic_app;
+
+-- =====================================================================
+-- Замена игроков в составе (аккаунт продан или потерян). Только из админки.
+-- Можно и после закрепления сетки. EC004 неверный состав, EC005 нет команды.
+-- =====================================================================
+CREATE OR REPLACE FUNCTION update_team_roster(p_id bigint, p_players jsonb)
+RETURNS TABLE (team_name text, tg_id bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    IF jsonb_typeof(p_players) IS DISTINCT FROM 'object' OR jsonb_typeof(p_players->'main') IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'Неверный формат состава' USING ERRCODE = 'EC004';
+    END IF;
+    RETURN QUERY UPDATE teams t SET players = p_players WHERE t.id = p_id RETURNING t.team_name, t.tg_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Команда не найдена' USING ERRCODE = 'EC005';
+    END IF;
+END $$;
+REVOKE ALL ON FUNCTION update_team_roster(bigint, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION update_team_roster(bigint, jsonb) TO exotic_app;

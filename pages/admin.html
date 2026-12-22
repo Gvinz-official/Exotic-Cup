@@ -126,6 +126,13 @@
   .roster { display: grid; gap: 2px; font-size: 13px; }
   .roster span { color: var(--muted); display: inline-block; min-width: 58px; }
   .act { display: flex; gap: 6px; flex-wrap: wrap; }
+  dialog.wide { width: min(600px, calc(100% - 32px)); }
+  .rs-row { display: grid; grid-template-columns: 64px 1.2fr 1.3fr 76px; gap: 6px; align-items: center; }
+  .rs-row > span { color: var(--muted); font-size: 12.5px; }
+  .rs-row input { min-width: 0; }
+  .rs-head { color: var(--muted); font-size: 11.5px; }
+  #matchDlg .frame { max-height: 90vh; overflow: auto; }
+  @media (max-width: 560px) { .rs-row { grid-template-columns: 1fr 1fr 64px; } .rs-row > span { grid-column: 1 / -1; } }
   .mini-btn { background: none; border: 1px solid rgba(207,232,255,.3); color: var(--ice); border-radius: 4px;
               padding: 7px 10px; font: 700 12px var(--body); cursor: pointer; }
   .mini-btn.danger { border-color: rgba(224,67,91,.5); color: #FF9AAA; }
@@ -481,6 +488,7 @@
       const tg = el("td"); tg.append(el("div", null, t.tg_username ? "@" + t.tg_username : "—"), el("small", null, String(t.tg_id)));
       tr.appendChild(tg);
       const act = el("td", "act");
+      act.appendChild(btn("Изменить состав", null, () => rosterDialog(t)));
       act.appendChild(btn("Удалить", "danger", () => ask("Удалить команду?",
         `«${t.team_name}» (место ${t.place}) исчезнет из базы и из Google Таблицы. Отменить это нельзя.`, "Удалить", async () => {
           try { await send(`/teams/${t.id}`, "DELETE"); toast(`Команда «${t.team_name}» удалена`, true); loadTeams(); }
@@ -683,6 +691,7 @@
     $("mdFields").replaceChildren(...fields);
     mdSubmit = onSave; mdClear = onClear;
     $("mdClear").classList.toggle("hidden", !onClear);
+    $("matchDlg").classList.toggle("wide", fields.some((f) => f.classList?.contains("rs-row")));
     $("matchDlg").showModal();
   }
   $("mdCancel").addEventListener("click", () => $("matchDlg").close());
@@ -692,6 +701,34 @@
     try { await mdSubmit(); $("matchDlg").close(); } catch (err) { toast(err.message); }
   });
   const vs = (m) => `${m.a?.name || "—"} vs ${m.b?.name || "—"}`;
+
+  // ---------- изменение состава команды ----------
+  function rosterRow(key, label, p, required) {
+    const row = el("div", "rs-row"), mk = (suffix, ph, val, extra) => {
+      const i = el("input"); i.id = `rs-${key}-${suffix}`; i.placeholder = ph; i.value = val || "";
+      i.setAttribute("aria-label", `${label}: ${ph}`); Object.assign(i, extra); return i;
+    };
+    row.append(el("span", null, label),
+      mk("nick", "Ник", p?.nick, { maxLength: 24, required }),
+      mk("id", "ID", p?.game_id, { inputMode: "numeric", pattern: "\\d{5,12}", maxLength: 12, required }),
+      mk("srv", "—", p?.server, { inputMode: "numeric", pattern: "\\d{0,6}", maxLength: 6 }));
+    return row;
+  }
+  const rsVal = (key) => ({ nick: $(`rs-${key}-nick`).value.trim(), game_id: $(`rs-${key}-id`).value.trim(), server: $(`rs-${key}-srv`).value.trim() });
+  function rosterDialog(t) {
+    const main = t.players?.main || [], subs = t.players?.subs || [];
+    const head = el("div", "rs-row rs-head"); head.append(el("span"), el("span", null, "Ник"), el("span", null, "Игровой ID"), el("span", null, "Сервер"));
+    const rows = [head, ...LANES.map((lane, i) => rosterRow(`m${i}`, lane, main[i], true)),
+                  ...[0, 1].map((i) => rosterRow(`s${i}`, `Запас ${i + 1}`, subs[i], false))];
+    openMatchDialog(`Состав «${t.team_name}»`,
+      "Замените игрока, который потерял или продал аккаунт. Запасных можно оставить пустыми. Капитан получит сообщение со списком замен.",
+      rows, async () => {
+        const subsOut = [0, 1].map((i) => rsVal(`s${i}`)).filter((p) => p.nick || p.game_id || p.server);
+        const j = await send(`/teams/${t.id}/roster`, "PUT", { players: { main: LANES.map((_, i) => rsVal(`m${i}`)), subs: subsOut } });
+        toast(j.changes === "без изменений" ? "Состав не изменился" : `Состав обновлён: ${j.changes}`, true);
+        loadTeams();
+      });
+  }
   function scheduleDialog(m) {
     openMatchDialog(`Матч #${m.no}: время`, `${vs(m)}. Время по Ташкенту. Капитаны получат сообщение сразу и напоминание за час.`,
       [field("mdStart", "Начало матча", "datetime-local", m.starts_input, { required: true })],

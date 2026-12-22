@@ -21,6 +21,9 @@ TEAMS = [
 errors = []
 
 
+ROSTER_PUTS = []
+
+
 def handler(route, request):
     url = request.url
     path = "/" + url.split("/", 3)[3].split("?")[0] if url.startswith("http://ec.test") else None
@@ -75,6 +78,10 @@ def handler(route, request):
         return route.fulfill(json=BRACKET)
     if path == "/api/register":
         return route.fulfill(json={"ok": True, "place": 13, "total": 13, "max_teams": 32})
+    if path.startswith("/panel-test/api/teams/") and path.endswith("/roster"):
+        body = json.loads(request.post_data or "{}")
+        ROSTER_PUTS.append(body)
+        return route.fulfill(json={"ok": True, "changes": "Лес: Old → Fresh"})
     if path == "/panel-test/api/teams":
         return route.fulfill(json={"taken": 2, "max_teams": 32, "teams": TEAMS, "sheets": True})
     return route.fulfill(status=404, json={"detail": "nope"})
@@ -187,6 +194,17 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "8-admin-confirm.png")
     pg.keyboard.press("Escape")
+    pg.click('.mini-btn:text-is("Изменить состав")')
+    pg.wait_for_timeout(200)
+    assert pg.input_value("#rs-m0-nick"), "current roster prefilled"
+    pg.fill("#rs-m1-nick", "Fresh")
+    pg.fill("#rs-m1-id", "123456789")
+    pg.screenshot(path=OUT / "8b-roster-edit.png")
+    pg.click("#mdOk")
+    pg.wait_for_timeout(300)
+    sent = ROSTER_PUTS[-1]["players"]
+    assert sent["main"][1]["nick"] == "Fresh" and len(sent["main"]) == 5, sent
+    assert all(p["nick"] for p in sent["subs"]), "empty sub rows are dropped"
     pg.click('[data-tab="profile"]')
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "11-profile.png", full_page=True)

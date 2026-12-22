@@ -61,3 +61,24 @@ def test_server_is_optional():
     r = validate_roster({"main": [p(server="")] + [p()] * 4, "subs": [p(server=" ")]})
     assert r["main"][0]["server"] == "" and r["subs"][0]["server"] == ""
     assert format_player(r["main"][0]) == "Player · 123456789"
+
+
+def _p(nick, gid="12345", server=""):
+    return {"nick": nick, "game_id": gid, "server": server}
+
+
+def test_roster_changes_lists_only_replaced_players():
+    from roster import roster_changes
+    old = {"main": [{"lane": c, **_p(f"P{i}")} for i, c in enumerate(["exp", "jungle", "mid", "gold", "roam"])],
+           "subs": [_p("S1")]}
+    new = {"main": [dict(p) for p in old["main"]], "subs": []}
+    new["main"][1] = {"lane": "jungle", **_p("Fresh", "99999")}
+    assert roster_changes(old, new) == "Лес: P1 → Fresh; Запасной 1: S1 → —"
+    assert roster_changes(old, old) == "без изменений"
+
+
+def test_roster_changes_detects_new_game_id_with_same_nick():
+    from roster import roster_changes
+    old = {"main": [{"lane": "exp", **_p("Same", "11111")}], "subs": []}
+    new = {"main": [{"lane": "exp", **_p("Same", "22222")}], "subs": []}
+    assert roster_changes(old, new) == "Опыт: Same · 11111 → Same · 22222"
