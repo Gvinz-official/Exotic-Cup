@@ -104,3 +104,27 @@ def send_photo(bot_token: str, chat_id, file_id: str, caption: str) -> bool:
     if not res.get("ok"):
         log.warning("Не удалось переслать скрин в чат %s: %s", chat_id, res.get("description"))
     return bool(res.get("ok"))
+
+
+def send_document(bot_token: str, chat_id, filename: str, data: bytes, caption: str = "") -> bool:
+    """Файл в чат (multipart/form-data): ночная копия турнира."""
+    import secrets
+    boundary = "exotic" + secrets.token_hex(12)
+    parts = []
+    for name, value in (("chat_id", str(chat_id)), ("caption", caption[:1000])):
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    safe = re.sub(r'[^A-Za-z0-9._-]', "_", filename) or "file.csv"
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{safe}"\r\n'
+                 "Content-Type: text/csv\r\n\r\n".encode() + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    req = urllib.request.Request(f"https://api.telegram.org/bot{bot_token}/sendDocument", b"".join(parts),
+                                 {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            ok = bool(json.loads(resp.read()).get("ok"))
+    except Exception as exc:
+        log.warning("Не удалось отправить файл в чат %s: %s", chat_id, type(exc).__name__)
+        return False
+    if not ok:
+        log.warning("Telegram не принял файл для чата %s", chat_id)
+    return ok

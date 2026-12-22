@@ -26,6 +26,7 @@ import overlay  # noqa: E402
 from notifier import Notifier  # noqa: E402
 from roster import clashes, clean_text, validate_roster  # noqa: E402
 import captain  # noqa: E402
+import backup  # noqa: E402
 import time as _time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 from admin_service import AdminService  # noqa: E402
@@ -78,6 +79,9 @@ async def lifespan(_app: FastAPI):
     tasks = [asyncio.create_task(keepalive.run(os.getenv("RENDER_EXTERNAL_URL"),
                                                int(os.getenv("KEEPALIVE_SECONDS", "600"))))]
     tasks.append(asyncio.create_task(notifier.run()))
+    tasks.append(asyncio.create_task(backup.run(
+        db, lambda chat, name, data, caption: notify.send_document(BOT_TOKEN, chat, name, data, caption),
+        ADMIN_CHAT_IDS, int(os.getenv("BACKUP_HOUR", "4")))))
     if ADMIN_PATH:
         tasks.append(asyncio.create_task(bootstrap_owner()))
     else:

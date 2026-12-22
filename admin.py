@@ -12,7 +12,7 @@ import db
 from bracket import shape_bracket
 from roster import clashes, duplicate_ids, roster_changes, validate_roster
 import captain
-from bracket import round_title
+from backup import archive_csv
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
 from admin_service import CODE_TTL, SESSION_TTL, AdminService, AuthError
@@ -427,23 +427,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.get(base + "/api/archive.csv")
     def archive(admin: dict = Depends(manager)):
-        buf = io.StringIO()
-        w = csv.writer(buf, delimiter=";")
-        w.writerow(HEADERS)
-        for t in db.list_teams():
-            w.writerow([_csv_safe(v) for v in team_to_row(t)])
-        rows = db.bracket_rows()
-        if rows:
-            total = max(x["round"] for x in rows)
-            w.writerow([])
-            w.writerow(["Матч", "Раунд", "Команда A", "Команда B", "Победитель", "Техническое", "Время"])
-            for no, x in enumerate(sorted(rows, key=lambda y: (y["round"], y["slot"])), 1):
-                win = x["team_a_name"] if x["winner"] and x["winner"] == x["team_a"] else \
-                    x["team_b_name"] if x["winner"] else ""
-                w.writerow([_csv_safe(v) for v in (no, round_title(x["round"], total), x["team_a_name"] or "",
-                            x["team_b_name"] or "", win or "", "да" if x.get("technical") else "",
-                            x["starts_at"].isoformat(timespec="minutes") if x.get("starts_at") else "")])
-        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+        return Response(archive_csv(db.list_teams(), db.bracket_rows()), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="exotic-cup-archive.csv"'})
 
     @r.post(base + "/api/tournament/reset")
