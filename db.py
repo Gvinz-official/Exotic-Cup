@@ -11,7 +11,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 log = logging.getLogger("exotic.db")
 
-_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404,
+_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404, "EC006": 409,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
           "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422}
@@ -223,3 +223,41 @@ def notify_queue() -> list[dict]:
 def notify_mark(match_id: int, kind: str, status: str, fp: str | None) -> None:
     """Отметка пишется, только если сообщение всё ещё о том же (fp — отпечаток из очереди)."""
     _call("SELECT notify_mark(%s, %s, %s, %s)", (match_id, kind, status, fp))
+
+
+# ---------- чек-ин, запросы замены, завершение турнира ----------
+
+def checkin_start() -> None:
+    _call("SELECT checkin_start()")
+
+
+def checkin_stop() -> None:
+    _call("SELECT checkin_stop()")
+
+
+def team_checkin(tg_id: int) -> str:
+    return _call("SELECT team_checkin(%s) AS name", (tg_id,))[0]["name"]
+
+
+def roster_request_put(tg_id: int, players: dict) -> str:
+    return _call("SELECT roster_request_put(%s, %s) AS name", (tg_id, Jsonb(players)))[0]["name"]
+
+
+def roster_request_mine(tg_id: int) -> dict | None:
+    return _one(_call("SELECT * FROM roster_request_mine(%s)", (tg_id,)))
+
+
+def roster_request_list() -> list[dict]:
+    return _call("SELECT * FROM roster_request_list()")
+
+
+def roster_request_approve(team_id: int) -> dict:
+    return _call("SELECT * FROM roster_request_approve(%s)", (team_id,))[0]
+
+
+def roster_request_reject(team_id: int) -> dict | None:
+    return _one(_call("SELECT * FROM roster_request_reject(%s)", (team_id,)))
+
+
+def tournament_reset(actor_id: int) -> None:
+    _call("SELECT tournament_reset(%s)", (actor_id,))

@@ -59,10 +59,12 @@ def _api(bot_token: str, method: str, params: dict) -> dict:
         return {"ok": False, "description": type(exc).__name__}
 
 
-def send_text(bot_token: str, chat_id: int, text: str) -> bool:
+def send_text(bot_token: str, chat_id: int, text: str, reply_markup: dict | None = None) -> bool:
     """Обычный текст без разметки — названия команд выводятся как есть."""
-    res = _api(bot_token, "sendMessage", {"chat_id": chat_id, "text": text,
-                                          "disable_web_page_preview": True})
+    params = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
+    if reply_markup:
+        params["reply_markup"] = reply_markup
+    res = _api(bot_token, "sendMessage", params)
     if not res.get("ok"):
         log.warning("Не удалось написать в чат %s: %s", chat_id, res.get("description"))
     return bool(res.get("ok"))
@@ -94,3 +96,11 @@ def bot_channel_problem(bot_token: str, channel: str) -> str | None:
     if res["result"].get("status") not in ("administrator", "creator"):
         return f"Сделайте бота администратором канала {channel}, иначе он не сможет проверять подписку"
     return None
+
+
+def send_photo(bot_token: str, chat_id, file_id: str, caption: str) -> bool:
+    """Пересылка скрина по file_id: Telegram не скачивает файл заново."""
+    res = _api(bot_token, "sendPhoto", {"chat_id": chat_id, "photo": file_id, "caption": caption[:1000]})
+    if not res.get("ok"):
+        log.warning("Не удалось переслать скрин в чат %s: %s", chat_id, res.get("description"))
+    return bool(res.get("ok"))

@@ -15,6 +15,7 @@ DESCRIPTION = (
 BOT_COMMANDS = [
     {"command": "start", "description": "Зарегистрировать команду"},
     {"command": "rules", "description": "Правила турнира"},
+    {"command": "checkin", "description": "Отметиться на чек-ине"},
 ]
 
 START_TEXT = (
@@ -33,7 +34,8 @@ RULES_TEXT = (
     "2. В составе пять основных игроков и до двух запасных.\n"
     "3. Ник, игровой ID и сервер должны совпадать с профилем MLBB.\n"
     "4. Названия команд не повторяются.\n"
-    "5. Чтобы изменить состав или отменить заявку, напишите организаторам.\n\n"
+    "5. Замену игрока можно запросить в приложении турнира, отменить заявку — через организаторов.\n"
+    "6. После матча отправьте боту скриншот результата.\n\n"
     "Подробный регламент организаторы опубликуют перед стартом."
 )
 
@@ -53,14 +55,32 @@ def _command(text: str) -> str:
     return text.split()[0][1:].split("@")[0].lower()
 
 
-def handle_update(update: dict, webapp_url: str, rules: str | None = None) -> dict | None:
-    """Возвращает вызов Bot API для ответа или None. Работает только в личных чатах."""
+def _is_checkin(text: str) -> bool:
+    plain = text.replace("✅", "").strip().lower()
+    return _command(text) == "checkin" or plain == "мы на месте"
+
+
+def handle_update(update: dict, webapp_url: str, rules: str | None = None,
+                  actions: dict | None = None) -> dict | None:
+    """Возвращает вызов Bot API для ответа или None. Работает только в личных чатах.
+
+    actions: {"checkin": f(tg_id) -> текст, "photo": f(tg_id, file_id, username) -> текст} — работа с базой.
+    """
     message = update.get("message") or {}
     chat = message.get("chat") or {}
     if chat.get("type") != "private":
         return None
     reply = {"method": "sendMessage", "chat_id": chat["id"]}
-    cmd = _command(message.get("text") or "")
+    actions = actions or {}
+    text = message.get("text") or ""
+    user = message.get("from") or {}
+    user_id = user.get("id", chat["id"])
+    if "checkin" in actions and _is_checkin(text):
+        return {**reply, "text": actions["checkin"](user_id), "reply_markup": {"remove_keyboard": True}}
+    if "photo" in actions and message.get("photo"):
+        file_id = message["photo"][-1]["file_id"]
+        return {**reply, "text": actions["photo"](user_id, file_id, user.get("username"))}
+    cmd = _command(text)
     if cmd == "start":
         return {**reply, "text": START_TEXT, "reply_markup": {
             "inline_keyboard": [[{"text": BUTTON_TEXT, "web_app": {"url": webapp_url}}]]}}

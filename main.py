@@ -24,7 +24,10 @@ import keepalive  # noqa: E402
 import notify  # noqa: E402
 import overlay  # noqa: E402
 from notifier import Notifier  # noqa: E402
-from roster import clean_text, validate_roster  # noqa: E402
+from roster import clean_text, roster_changes, validate_roster  # noqa: E402
+import captain  # noqa: E402
+import time as _time  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
 from admin_service import AdminService  # noqa: E402
 from auth import valid_admin_path  # noqa: E402
 from security import BodyLimit, TTLCache, verify_init_data  # noqa: E402
@@ -169,6 +172,18 @@ def health():
     return {"ok": True}
 
 
+def captain_view(team: dict, bracket_state: str) -> dict:
+    """Своя команда для Mini App: состав, текущий матч, чек-ин и запрос замены."""
+    view = public_team(team)
+    view["match"] = (captain.my_match(db.bracket_rows(), team["id"], datetime.now(timezone.utc))
+                     if bracket_state == "locked" else None)
+    view["checkin"] = {"open": settings_cache.get(db.get_settings)["checkin_open"] == "1",
+                       "done": team.get("checked_in")}
+    req = db.roster_request_mine(team["tg_id"])
+    view["request"] = {"created": req["created"], "players": req["pending"]} if req else None
+    return view
+
+
 @app.post("/api/status")
 def api_status(data: StatusIn):
     st = status_cache.get(db.info)
@@ -177,13 +192,96 @@ def api_status(data: StatusIn):
         try:
             user = verify_init_data(data.init_data, BOT_TOKEN)
             team = db.team_by_tg(int(user["id"]))
-            my_team = public_team(team) if team else None
+            my_team = captain_view(team, st["bracket_state"]) if team else None
         except ValueError:
             pass
     is_open = st["registration_open"] and st["bracket_state"] == "none" and st["taken"] < st["max_teams"]
     return {"taken": st["taken"], "max_teams": st["max_teams"], "open": is_open,
             "registration_open": st["registration_open"], "bracket_state": st["bracket_state"],
             "my_team": my_team, "requirements": requirements()}
+
+
+class RosterRequestIn(BaseModel):
+    init_data: str
+    players: dict
+
+
+def _captain_tg(init_data: str) -> int:
+    try:
+        return int(verify_init_data(init_data, BOT_TOKEN)["id"])
+    except ValueError as exc:
+        raise HTTPException(403, str(exc))
+
+
+@app.post("/api/checkin")
+def api_checkin(data: StatusIn):
+    tg_id = _captain_tg(data.init_data)
+    name = db.team_checkin(tg_id)
+    return {"ok": True, "team": name}
+
+
+@app.post("/api/roster-request")
+def api_roster_request(data: RosterRequestIn, bg: BackgroundTasks):
+    tg_id = _captain_tg(data.init_data)
+    try:
+        players = validate_roster(data.players)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    team = db.team_by_tg(tg_id)
+    if not team:
+        raise HTTPException(404, "Команда не найдена")
+    changes = roster_changes(team["players"], players)
+    if changes == "без изменений":
+        raise HTTPException(422, "Состав не изменился: замените хотя бы одного игрока")
+    db.roster_request_put(tg_id, players)
+    bg.add_task(notify_admin, f"✏️ Запрос замены от «{team['team_name']}»:\n{changes.replace('; ', chr(10))}\n"
+                              "Одобрить или отклонить — в панели, раздел «Команды».")
+    return {"ok": True, "changes": changes}
+
+
+# ---------- Бот: чек-ин и скрины результатов ----------
+photo_limiter = captain.PhotoLimiter()
+
+
+def bot_checkin(tg_id: int) -> str:
+    try:
+        name = db.team_checkin(tg_id)
+    except db.DbError as exc:
+        if exc.status == 404:
+            return "Отмечаться может только капитан зарегистрированной команды."
+        return "Чек-ин сейчас закрыт. Бот пришлёт сообщение, когда организаторы его откроют."
+    return f"✅ Команда «{name}» отмечена. Ждите время матча и код лобби — бот пришлёт их сюда."
+
+
+def bot_photo(tg_id: int, file_id: str, username: str | None) -> str:
+    team = db.team_by_tg(tg_id)
+    if not team:
+        return "Скрины результатов принимаются только от капитанов зарегистрированных команд."
+    if not ADMIN_CHAT_IDS:
+        return "Организаторы пока не настроили приём скринов. Отправьте скрин им напрямую."
+    if not photo_limiter.allow(tg_id, _time.monotonic()):
+        return "Слишком много скринов подряд. Подождите несколько минут."
+    match = captain.my_match(db.bracket_rows(), team["id"], datetime.now(timezone.utc)) \
+        if db.info()["bracket_state"] == "locked" else None
+    caption = captain.screenshot_caption(team["team_name"], username, match)
+    sent = sum(notify.send_photo(BOT_TOKEN, chat, file_id, caption) for chat in ADMIN_CHAT_IDS)
+    if not sent:
+        return "Не получилось переслать скрин. Отправьте его организаторам напрямую."
+    return "📷 Скрин отправлен организаторам. Результат появится в сетке после проверки."
+
+
+def _safe(fn, fallback: str):
+    def run(*args):
+        try:
+            return fn(*args)
+        except Exception:
+            log.exception("Ошибка в обработчике бота")
+            return fallback
+    return run
+
+
+BOT_ACTIONS = {"checkin": _safe(bot_checkin, "Не получилось отметиться, попробуйте ещё раз через минуту."),
+               "photo": _safe(bot_photo, "Не получилось принять скрин, попробуйте ещё раз через минуту.")}
 
 
 @app.post("/api/check-sub")
@@ -278,7 +376,7 @@ if ADMIN_PATH:
     app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE,
                                            clear_public_caches,
                                            lambda ch: notify.bot_channel_problem(BOT_TOKEN, ch),
-                                           lambda tg_id, text: notify.send_text(BOT_TOKEN, tg_id, text)))
+                                           lambda tg_id, text, markup=None: notify.send_text(BOT_TOKEN, tg_id, text, markup)))
 
 
 @app.post("/tg/webhook")
@@ -293,7 +391,8 @@ async def tg_webhook(request: Request):
         return {}
     if not isinstance(update, dict) or not WEBAPP_URL:
         return {}
-    return bot.handle_update(update, WEBAPP_URL, os.getenv("TOURNAMENT_RULES")) or {}
+    return await asyncio.to_thread(bot.handle_update, update, WEBAPP_URL,
+                                   os.getenv("TOURNAMENT_RULES"), BOT_ACTIONS) or {}
 
 
 @app.get("/")

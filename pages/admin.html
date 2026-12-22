@@ -126,6 +126,15 @@
   .roster { display: grid; gap: 2px; font-size: 13px; }
   .roster span { color: var(--muted); display: inline-block; min-width: 58px; }
   .act { display: flex; gap: 6px; flex-wrap: wrap; }
+  .req { border: 1px solid rgba(232,181,74,.45); border-radius: 8px; padding: 12px; display: grid; gap: 6px; }
+  .req + .req { margin-top: 10px; }
+  .req b { font-weight: 800; }
+  .req small { color: var(--muted); }
+  .chk { color: #6EE7A8; font-weight: 700; font-size: 12.5px; }
+  .chk.no { color: var(--muted); font-weight: 600; }
+  .round-time { margin: -4px 0 10px; }
+  textarea { width: 100%; min-height: 96px; resize: vertical; font: inherit; }
+  .danger-zone { border-color: rgba(255,110,110,.5) !important; }
   dialog.wide { width: min(600px, calc(100% - 32px)); }
   .rs-row { display: grid; grid-template-columns: 64px 1.2fr 1.3fr 76px; gap: 6px; align-items: center; }
   .rs-row > span { color: var(--muted); font-size: 12.5px; }
@@ -255,6 +264,29 @@
         <p class="note">Если лимит меньше числа команд, никто не удаляется — закрывается приём новых заявок.</p>
       </section>
     </div>
+    <div class="grid2">
+      <section class="frame">
+        <h2 class="gold-text">Сообщение капитанам</h2>
+        <form id="bcForm" class="stack">
+          <div><label for="bcText">Текст</label><textarea id="bcText" maxlength="2000" required placeholder="Например: матчи 1/8 переносятся на 20:00"></textarea></div>
+          <button class="btn" type="submit">Отправить всем капитанам</button>
+        </form>
+        <p class="note">Бот отправит текст каждому капитану. Сколько дошло — появится в журнале.</p>
+      </section>
+      <section class="frame">
+        <h2 class="gold-text">Чек-ин</h2>
+        <p id="ciState" style="margin:0 0 12px">—</p>
+        <div class="row" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" type="button" id="ciStart">Открыть чек-ин</button>
+          <button class="btn ghost hidden" type="button" id="ciStop">Закрыть чек-ин</button>
+        </div>
+        <p class="note">Бот пришлёт капитанам кнопку «Мы на месте». Отметиться можно и в приложении турнира. Повторное открытие сбрасывает все отметки.</p>
+      </section>
+    </div>
+    <section class="frame hidden" id="reqBox">
+      <h2 class="gold-text">Запросы замены</h2>
+      <div id="reqList"></div>
+    </section>
     <section class="frame">
       <div class="tools">
         <input id="q" type="search" placeholder="Поиск по команде, капитану, нику или ID" aria-label="Поиск">
@@ -281,6 +313,14 @@
         <p class="note" style="margin:-4px 0 0">YouTube не даёт проверить подписку: капитан открывает канал и нажимает «Я подписался».</p>
         <button class="btn" type="submit">Сохранить условия</button>
       </form>
+    </section>
+    <section class="frame danger-zone owner-only hidden">
+      <h2 class="gold-text">Завершить турнир</h2>
+      <p class="note" style="margin:0 0 14px">Удаляет все команды, сетку и запросы замены, чтобы начать следующий турнир. Админы, каналы и лимит остаются. Google Таблица тоже очистится. Сначала скачайте архив.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn ghost" id="archiveCsv">Скачать архив (команды и результаты)</a>
+        <button class="btn danger" type="button" id="resetBtn">Завершить турнир</button>
+      </div>
     </section>
   </div>
 
@@ -486,6 +526,7 @@
       (t.players?.subs || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, `Запас ${i + 1}`), document.createTextNode(fmt(p))); box.appendChild(d); });
       roster.appendChild(box); tr.appendChild(roster);
       const tg = el("td"); tg.append(el("div", null, t.tg_username ? "@" + t.tg_username : "—"), el("small", null, String(t.tg_id)));
+      if (checkinOpen || t.checked_in) tg.append(el("div", "chk" + (t.checked_in ? "" : " no"), t.checked_in ? `✓ на месте с ${t.checked_in}` : "не отметились"));
       tr.appendChild(tg);
       const act = el("td", "act");
       act.appendChild(btn("Изменить состав", null, () => rosterDialog(t)));
@@ -497,10 +538,34 @@
       tr.appendChild(act); body.appendChild(tr);
     }
   }
+  let checkinOpen = false;
+  function renderRequests(list) {
+    $("reqBox").classList.toggle("hidden", !list.length);
+    $("reqList").replaceChildren(...list.map((q) => {
+      const box = el("div", "req");
+      box.append(el("b", null, q.team_name), el("div", null, q.changes), el("small", null, `Запрос от ${q.created}`));
+      const row = el("div", "act");
+      row.append(btn("Одобрить", null, async () => {
+        try { const j = await send(`/roster-requests/${q.team_id}/approve`, "POST"); toast(`Замена одобрена: ${j.changes}`, true); loadTeams(); } catch (e) { toast(e.message); }
+      }), btn("Отклонить", "danger", () => ask("Отклонить замену?", `Капитан «${q.team_name}» получит сообщение, что замена отклонена.`, "Отклонить", async () => {
+        try { await send(`/roster-requests/${q.team_id}/reject`, "POST"); toast("Запрос отклонён", true); loadTeams(); } catch (e) { toast(e.message); }
+      })));
+      box.append(row); return box;
+    }));
+  }
+  function renderCheckin(open) {
+    checkinOpen = open;
+    const done = teams.filter((t) => t.checked_in).length;
+    $("ciState").textContent = open ? `Открыт. Отметились ${done} из ${teams.length}.` : (done ? `Закрыт. Отметились ${done} из ${teams.length}.` : "Закрыт.");
+    $("ciStart").textContent = open || done ? "Открыть заново" : "Открыть чек-ин";
+    $("ciStop").classList.toggle("hidden", !open);
+  }
   async function loadTeams() {
     try {
       const j = await api("/teams");
       teams = j.teams;
+      renderCheckin(!!j.checkin_open);
+      renderRequests(j.requests || []);
       $("count").textContent = `${j.taken} / ${j.max_teams}`;
       $("countHint").textContent = j.taken >= j.max_teams ? "Мест нет — регистрация закрыта" : `Свободно мест: ${j.max_teams - j.taken}`;
       if (document.activeElement !== $("limit")) $("limit").value = j.max_teams;
@@ -610,9 +675,12 @@
       locked: "Отмечайте победителей: команда сразу переходит в следующий матч. Ошибку можно отменить, пока следующий матч не сыгран." }[b.state];
     $("bChamp").classList.toggle("hidden", !b.champion); $("bChampName").textContent = b.champion ? "Чемпион: " + b.champion : "";
     const box = $("bracket"); box.replaceChildren();
-    for (const rd of b.rounds) {
+    b.rounds.forEach((rd, ri) => {
       const col = el("div", "round"), cells = el("div", "cells");
       col.append(el("h3", null, rd.title));
+      if (b.state === "locked" && rd.matches.some((m) => m.a && m.b && !m.winner)) {
+        const rt = btn("Время раунда", "round-time", () => roundDialog(ri + 1, rd.title)); col.append(rt);
+      }
       for (const m of rd.matches) {
         const card = el("div", "match");
         if (!m.bye) card.append(el("div", "no", `Матч #${m.no}`));
@@ -667,9 +735,30 @@
         cells.append(card);
       }
       col.append(cells); box.append(col);
-    }
+    });
     if (!b.rounds.length) box.append(el("p", "note", "Сетки пока нет."));
   }
+  bindForm("bcForm", async () => {
+    const text = $("bcText").value.trim();
+    if (!text) throw new Error("Напишите текст сообщения");
+    await new Promise((resolve, reject) => ask("Отправить всем капитанам?", text.length > 160 ? text.slice(0, 160) + "…" : text, "Отправить", async () => {
+      try { const j = await send("/broadcast", "POST", { text }); $("bcText").value = ""; toast(`Отправляем ${j.queued} капитанам`, true); resolve(); } catch (e) { reject(e); }
+    }));
+  });
+  $("ciStart").addEventListener("click", () => ask(checkinOpen || teams.some((t) => t.checked_in) ? "Открыть чек-ин заново?" : "Открыть чек-ин?",
+    "Все отметки сбросятся, и бот пришлёт каждому капитану кнопку «Мы на месте».", "Открыть", async () => {
+      try { const j = await send("/checkin/start", "POST"); toast(`Чек-ин открыт, пишем ${j.queued} капитанам`, true); loadTeams(); } catch (e) { toast(e.message); }
+    }));
+  $("ciStop").addEventListener("click", async () => {
+    try { await send("/checkin/stop", "POST"); toast("Чек-ин закрыт", true); loadTeams(); } catch (e) { toast(e.message); }
+  });
+  $("archiveCsv").href = BASE + "/api/archive.csv";
+  $("resetBtn").addEventListener("click", () => {
+    openMatchDialog("Завершить турнир?",
+      "Все команды, сетка и запросы замены будут удалены без возможности восстановления. Сначала скачайте архив. Чтобы подтвердить, впишите слово ЗАВЕРШИТЬ.",
+      [field("mdConfirm", "Подтверждение", "text", "", { required: true, autocomplete: "off", placeholder: "ЗАВЕРШИТЬ" })],
+      async () => { await send("/tournament/reset", "POST", { confirm: $("mdConfirm").value }); toast("Турнир завершён, можно начинать новый", true); });
+  });
   async function loadSettings() {
     try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; $("sSp").value = j.youtube_sponsor || ""; }
     catch (e) { toast(e.message); }
@@ -727,6 +816,16 @@
         const j = await send(`/teams/${t.id}/roster`, "PUT", { players: { main: LANES.map((_, i) => rsVal(`m${i}`)), subs: subsOut } });
         toast(j.changes === "без изменений" ? "Состав не изменился" : `Состав обновлён: ${j.changes}`, true);
         loadTeams();
+      });
+  }
+  function roundDialog(roundNo, title) {
+    openMatchDialog(`${title}: время всех матчей`,
+      "Время по Ташкенту. Матчи, где уже известны обе команды, получат время по порядку с выбранным шагом. Капитанам придёт сообщение и напоминание за час.",
+      [field("mdRStart", "Начало первого матча", "datetime-local", "", { required: true }),
+       field("mdRStep", "Шаг между матчами, минут (0 — все одновременно)", "number", "40", { required: true, min: 0, max: 600 })],
+      async () => {
+        const j = await send(`/rounds/${roundNo}/schedule`, "POST", { starts_at: $("mdRStart").value, interval: Number($("mdRStep").value) });
+        renderBracket(j); toast(`Время назначено: ${j.scheduled} матч(ей)`, true);
       });
   }
   function scheduleDialog(m) {

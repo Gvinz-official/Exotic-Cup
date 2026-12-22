@@ -177,6 +177,24 @@
   .mine li { display: flex; gap: 10px; align-items: baseline; }
   .mine li span { color: var(--muted); font-size: 12px; min-width: 64px; }
 
+  /* Мой матч, чек-ин, замена */
+  .my-card { border: 1px solid rgba(95,212,255,.35); border-radius: 10px; padding: 14px; margin: 0 0 14px;
+             background: rgba(8,20,48,.55); }
+  .my-card h4 { font: 800 15px var(--display); margin-bottom: 6px; color: var(--gold-hi); }
+  .my-card p { font-size: 14px; margin: 2px 0; }
+  .my-card .vs { font: 800 17px var(--display); margin: 2px 0 6px; }
+  .my-card .lobby { font: 800 22px/1.1 var(--display); letter-spacing: .06em; color: var(--ice); user-select: all; }
+  .my-card small { color: var(--muted); font-size: 12.5px; display: block; margin-top: 4px; }
+  .my-card.checkin { border-color: rgba(232,181,74,.6); }
+  .my-card.ok { border-color: rgba(110,231,168,.55); }
+  .note { color: var(--muted); font-size: 13px; margin-top: 12px; text-align: left; }
+  .my-actions { display: grid; gap: 8px; margin-top: 14px; }
+  .swap-row { display: grid; grid-template-columns: 1fr 1fr 70px; gap: 6px; padding: 10px 0;
+              border-top: 1px solid rgba(154,168,204,.14); }
+  .swap-row:first-of-type { border-top: 0; }
+  .swap-row > b { grid-column: 1 / -1; font: 700 13px var(--display); color: var(--muted); }
+  .swap-row input { min-width: 0; }
+
   /* Экран победы */
   .victory { position: fixed; inset: 0; z-index: 40; display: none; place-items: center; text-align: center;
              padding: 24px; background: radial-gradient(circle at 50% 40%, rgba(27,58,130,.95), rgba(4,8,20,.97) 70%); }
@@ -233,7 +251,15 @@
       <div class="mine hidden" id="mine">
         <h3 class="gold-text" id="mineName"></h3>
         <p class="place" id="minePlace"></p>
+        <div class="my-card checkin hidden" id="checkinCard" aria-live="polite">
+          <h4>Чек-ин открыт</h4>
+          <p id="checkinText">Подтвердите, что команда на месте и готова играть.</p>
+          <div class="my-actions"><button class="step-btn" type="button" id="checkinBtn">✅ Мы на месте</button></div>
+        </div>
+        <div class="my-card hidden" id="matchCard" aria-live="polite"></div>
         <ul id="mineList"></ul>
+        <p class="note hidden" id="swapPending"></p>
+        <div class="my-actions"><button class="ghost-wide" type="button" id="swapBtn">Запросить замену игрока</button></div>
       </div>
 
       <ol class="steps hidden" id="steps" aria-label="Условия участия">
@@ -293,6 +319,19 @@
       <div class="champion hidden" id="champion"><span class="crown" aria-hidden="true"></span><b class="gold-text" id="championName"></b><small>Чемпион Exotic Cup</small></div>
     </div>
     <div class="bracket" id="bracket" tabindex="0" aria-label="Сетка, листается вбок"></div>
+  </section>
+
+  <!-- Запрос замены -->
+  <section class="view hidden" id="viewSwap">
+    <button class="back" type="button" data-back>‹ Назад</button>
+    <form id="swapForm" novalidate>
+      <section class="frame">
+        <h2 class="gold-text">Замена игрока</h2>
+        <p class="hint">Исправьте ник и ID игрока, который продал или потерял аккаунт. Организаторы проверят замену, а бот сообщит решение.</p>
+        <div id="swapRows"></div>
+      </section>
+      <button class="btn submit" id="swapSubmit" type="submit"><span class="btn-text">Отправить запрос</span><span class="spinner"></span></button>
+    </form>
   </section>
 
   <!-- Форма -->
@@ -482,7 +521,7 @@
   // --- Экраны ---
   let state = { open: false, bracket_state: "none", my_team: null };
   function show(view) {
-    ["viewHome", "viewForm", "viewBracket"].forEach((v) => $(v).classList.toggle("hidden", v !== view));
+    ["viewHome", "viewForm", "viewBracket", "viewSwap"].forEach((v) => $(v).classList.toggle("hidden", v !== view));
     window.scrollTo(0, 0);
     if (tg?.BackButton) { view === "viewHome" ? tg.BackButton.hide() : tg.BackButton.show(); }
     if (view === "viewBracket") loadBracket();
@@ -554,6 +593,37 @@
   });
   $("bracketBtn").addEventListener("click", () => show("viewBracket"));
 
+  const fmtP = (p) => `${p.nick} · ${p.game_id}${p.server ? ` (${p.server})` : ""}`;
+  const STATUS = {
+    upcoming: "Ваш матч", waiting: "Ждём соперника", lost: "Турнир для вас завершён", champion: "Вы чемпионы!",
+  };
+  function renderMatch(m) {
+    const card = $("matchCard"); card.replaceChildren(); card.classList.toggle("hidden", !m);
+    if (!m) return;
+    const add = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; card.appendChild(e); return e; };
+    add("h4", null, `${STATUS[m.status] || "Матч"} · #${m.no}, ${m.round}`);
+    if (m.status === "upcoming") {
+      add("p", "vs", `против «${m.opponent}»`);
+      add("p", null, m.starts ? `Начало: ${m.starts} (Ташкент)` : "Время пока не назначено — бот пришлёт его сюда.");
+      if (m.lobby) { add("small", null, "Код лобби"); add("p", "lobby", m.lobby); if (m.referee) add("small", null, `Судья: ${m.referee}`); }
+      else add("small", null, "Код лобби появится здесь и в боте, когда организаторы откроют лобби.");
+      add("small", null, "После матча отправьте боту скриншот результата.");
+    } else if (m.status === "waiting") {
+      add("p", null, "Следующий соперник определится после соседнего матча.");
+    } else if (m.status === "lost") {
+      add("p", null, m.opponent ? `Поражение от «${m.opponent}». Спасибо за игру!` : "Спасибо за игру!");
+    } else if (m.status === "champion") {
+      add("p", null, "Поздравляем с победой в Exotic Cup! 🏆");
+    }
+  }
+  function renderCheckin(c) {
+    const card = $("checkinCard"); card.classList.toggle("hidden", !c?.open && !c?.done);
+    if (!c) return;
+    card.classList.toggle("ok", !!c.done);
+    card.querySelector("h4").textContent = c.done ? "Вы отметились" : "Чек-ин открыт";
+    $("checkinText").textContent = c.done ? `Команда на месте с ${c.done}. Ждите время матча.` : "Подтвердите, что команда на месте и готова играть.";
+    $("checkinBtn").classList.toggle("hidden", !!c.done || !c.open);
+  }
   function showMine(t) {
     $("mine").classList.remove("hidden");
     $("homeInfo").classList.add("hidden");
@@ -563,16 +633,66 @@
     $("homeSub").textContent = "Заявка принята, удачи в матчах!";
     $("mineName").textContent = t.team_name;
     $("minePlace").textContent = `Место ${t.place}. Заявка от ${t.created}.`;
+    renderCheckin(t.checkin);
+    renderMatch(t.match);
     const ul = $("mineList"); ul.innerHTML = "";
     const rows = [...(t.players?.main || []).map((p, i) => [LANES[i]?.name || "", p]),
                   ...(t.players?.subs || []).map((p, i) => [`Запас ${i + 1}`, p])];
     rows.forEach(([label, p]) => {
       const li = document.createElement("li");
       const s = document.createElement("span"); s.textContent = label;
-      const b = document.createElement("b"); b.textContent = `${p.nick} · ${p.game_id}${p.server ? ` (${p.server})` : ""}`;
+      const b = document.createElement("b"); b.textContent = fmtP(p);
       li.append(s, b); ul.appendChild(li);
     });
+    $("swapPending").classList.toggle("hidden", !t.request);
+    $("swapPending").textContent = t.request ? `Запрос замены от ${t.request.created} ждёт решения организаторов. Новый запрос заменит прежний.` : "";
+    $("swapBtn").textContent = t.request ? "Изменить запрос замены" : "Запросить замену игрока";
   }
+
+  async function postJson(url, body) {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Не получилось, попробуйте ещё раз");
+    return j;
+  }
+  $("checkinBtn").addEventListener("click", async () => {
+    const b = $("checkinBtn"); b.disabled = true;
+    try { await postJson("/api/checkin", { init_data: initData }); haptic("success"); toast("Команда отмечена", true); await loadStatus(); }
+    catch (e) { toast(e.message); } finally { b.disabled = false; }
+  });
+
+  function swapRow(key, label, p) {
+    const row = document.createElement("div"); row.className = "swap-row";
+    const b = document.createElement("b"); b.textContent = label; row.appendChild(b);
+    const mk = (suffix, ph, val, attrs) => {
+      const i = document.createElement("input"); i.id = `sw-${key}-${suffix}`; i.placeholder = ph; i.value = val || "";
+      i.setAttribute("aria-label", `${label}: ${ph}`); i.autocomplete = "off"; Object.assign(i, attrs); row.appendChild(i);
+    };
+    mk("nick", "Ник", p?.nick, { maxLength: 24 });
+    mk("id", "Игровой ID", p?.game_id, { inputMode: "numeric", maxLength: 12 });
+    mk("srv", "Сервер", p?.server, { inputMode: "numeric", maxLength: 6 });
+    return row;
+  }
+  const swVal = (key) => ({ nick: $(`sw-${key}-nick`).value.trim(), game_id: $(`sw-${key}-id`).value.trim(), server: $(`sw-${key}-srv`).value.trim() });
+  $("swapBtn").addEventListener("click", () => {
+    const t = state.my_team; if (!t) return;
+    const base = t.request?.players || t.players || {};
+    const main = base.main || [], subs = base.subs || [];
+    $("swapRows").replaceChildren(...LANES.map((l, i) => swapRow(`m${i}`, l.name, main[i])),
+                                  ...[0, 1].map((i) => swapRow(`s${i}`, `Запасной ${i + 1} (необязательно)`, subs[i])));
+    show("viewSwap");
+  });
+  $("swapForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btnEl = $("swapSubmit"); btnEl.disabled = true; btnEl.classList.add("loading");
+    try {
+      const subs = [0, 1].map((i) => swVal(`s${i}`)).filter((p) => p.nick || p.game_id || p.server);
+      const j = await postJson("/api/roster-request", { init_data: initData, players: { main: LANES.map((_, i) => swVal(`m${i}`)), subs } });
+      haptic("success"); toast(`Запрос отправлен: ${j.changes}`, true);
+      await loadStatus(); show("viewHome");
+    } catch (err) { toast(err.message); }
+    finally { btnEl.disabled = false; btnEl.classList.remove("loading"); }
+  });
 
   function renderHome(j) {
     state = j;

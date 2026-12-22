@@ -67,7 +67,7 @@ h1, h2, .display { font-family: var(--display); font-weight: 800; letter-spacing
 
 label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
 
-input {
+input, textarea {
   width: 100%;
   font: 500 15px/1.2 var(--body);
   color: var(--text);
@@ -78,8 +78,8 @@ input {
   outline: none;
   transition: border-color .15s, box-shadow .15s;
 }
-input::placeholder { color: #5F6E93; }
-input:focus { border-color: var(--rune); box-shadow: 0 0 0 3px rgba(95, 212, 255, .18); }
+input::placeholder, textarea::placeholder { color: #5F6E93; }
+input:focus, textarea:focus { border-color: var(--rune); box-shadow: 0 0 0 3px rgba(95, 212, 255, .18); }
 input[aria-invalid="true"] { border-color: var(--crimson); box-shadow: 0 0 0 3px rgba(224, 67, 91, .18); }
 
 .btn {

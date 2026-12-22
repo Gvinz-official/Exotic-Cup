@@ -128,14 +128,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
            (SELECT value::int FROM settings WHERE key = 'max_teams');
 $$;
 
--- Список с номером места и датой по Ташкенту.
-CREATE OR REPLACE FUNCTION list_teams()
+-- Список с номером места и датой по Ташкенту. checked_in — время отметки на чек-ине (или NULL).
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS checked_in_at timestamptz;
+DROP FUNCTION IF EXISTS list_teams();
+CREATE FUNCTION list_teams()
 RETURNS TABLE (id bigint, place int, created text, team_name text, captain text,
-               contact text, players jsonb, tg_id bigint, tg_username text)
+               contact text, players jsonb, tg_id bigint, tg_username text, checked_in text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT t.id, (row_number() OVER (ORDER BY t.id))::int,
            to_char(t.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'),
-           t.team_name, t.captain, t.contact, t.players, t.tg_id, t.tg_username
+           t.team_name, t.captain, t.contact, t.players, t.tg_id, t.tg_username,
+           to_char(t.checked_in_at AT TIME ZONE 'Asia/Tashkent', 'HH24:MI')
     FROM teams t ORDER BY t.id;
 $$;
 
@@ -603,11 +606,13 @@ ON CONFLICT (key) DO NOTHING;
 
 -- Набор колонок изменился, поэтому функцию пересоздаём (права выдаются ниже заново).
 DROP FUNCTION IF EXISTS get_settings();
-CREATE FUNCTION get_settings() RETURNS TABLE (tg_channel text, youtube_url text, youtube_sponsor text)
+CREATE FUNCTION get_settings() RETURNS TABLE (tg_channel text, youtube_url text, youtube_sponsor text,
+                                              checkin_open text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT COALESCE((SELECT value FROM settings WHERE key = 'tg_channel'), ''),
            COALESCE((SELECT value FROM settings WHERE key = 'youtube_url'), ''),
-           COALESCE((SELECT value FROM settings WHERE key = 'youtube_sponsor'), '');
+           COALESCE((SELECT value FROM settings WHERE key = 'youtube_sponsor'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'checkin_open'), '0');
 $$;
 
 CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
@@ -782,3 +787,119 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION update_team_roster(bigint, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION update_team_roster(bigint, jsonb) TO exotic_app;
+
+-- =====================================================================
+-- Чек-ин, запросы замены от капитанов, завершение турнира.
+-- EC005 нет команды, EC006 чек-ин закрыт.
+-- =====================================================================
+INSERT INTO settings (key, value) VALUES ('checkin_open', '0') ON CONFLICT (key) DO NOTHING;
+
+CREATE OR REPLACE FUNCTION checkin_start() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    UPDATE teams SET checked_in_at = NULL WHERE checked_in_at IS NOT NULL;
+    UPDATE settings SET value = '1' WHERE key = 'checkin_open';
+END $$;
+
+CREATE OR REPLACE FUNCTION checkin_stop() RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE settings SET value = '0' WHERE key = 'checkin_open';
+$$;
+
+-- Отметка капитана: повторная не сбрасывает время первой.
+CREATE OR REPLACE FUNCTION team_checkin(p_tg bigint) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_name text;
+BEGIN
+    IF COALESCE((SELECT value FROM settings WHERE key = 'checkin_open'), '0') <> '1' THEN
+        RAISE EXCEPTION 'Чек-ин сейчас закрыт' USING ERRCODE = 'EC006';
+    END IF;
+    UPDATE teams SET checked_in_at = COALESCE(checked_in_at, now()) WHERE tg_id = p_tg RETURNING team_name INTO v_name;
+    IF v_name IS NULL THEN
+        RAISE EXCEPTION 'Команда не найдена' USING ERRCODE = 'EC005';
+    END IF;
+    RETURN v_name;
+END $$;
+
+CREATE TABLE IF NOT EXISTS roster_requests (
+    team_id    bigint PRIMARY KEY REFERENCES teams(id) ON DELETE CASCADE,
+    players    jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+REVOKE ALL ON roster_requests FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION roster_request_put(p_tg bigint, p_players jsonb) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_id bigint; v_name text;
+BEGIN
+    SELECT id, team_name INTO v_id, v_name FROM teams WHERE tg_id = p_tg;
+    IF v_id IS NULL THEN
+        RAISE EXCEPTION 'Команда не найдена' USING ERRCODE = 'EC005';
+    END IF;
+    INSERT INTO roster_requests (team_id, players) VALUES (v_id, p_players)
+    ON CONFLICT (team_id) DO UPDATE SET players = EXCLUDED.players, created_at = now();
+    RETURN v_name;
+END $$;
+
+CREATE OR REPLACE FUNCTION roster_request_mine(p_tg bigint) RETURNS TABLE (pending jsonb, created text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT r.players, to_char(r.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM HH24:MI')
+    FROM roster_requests r JOIN teams t ON t.id = r.team_id WHERE t.tg_id = p_tg;
+$$;
+
+CREATE OR REPLACE FUNCTION roster_request_list()
+RETURNS TABLE (team_id bigint, team_name text, players jsonb, requested jsonb, created text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT t.id, t.team_name, t.players, r.players,
+           to_char(r.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM HH24:MI')
+    FROM roster_requests r JOIN teams t ON t.id = r.team_id ORDER BY r.created_at;
+$$;
+
+CREATE OR REPLACE FUNCTION roster_request_approve(p_team bigint)
+RETURNS TABLE (team_name text, tg_id bigint, old_players jsonb, new_players jsonb)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_new jsonb;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    DELETE FROM roster_requests r WHERE r.team_id = p_team RETURNING r.players INTO v_new;
+    IF v_new IS NULL THEN
+        RAISE EXCEPTION 'Запрос не найден' USING ERRCODE = 'EC005';
+    END IF;
+    RETURN QUERY
+        WITH old AS (SELECT t.players FROM teams t WHERE t.id = p_team)
+        UPDATE teams t SET players = v_new FROM old WHERE t.id = p_team
+        RETURNING t.team_name, t.tg_id, old.players, v_new;
+END $$;
+
+CREATE OR REPLACE FUNCTION roster_request_reject(p_team bigint) RETURNS TABLE (team_name text, tg_id bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM roster_requests r WHERE r.team_id = p_team) THEN
+        RAISE EXCEPTION 'Запрос не найден' USING ERRCODE = 'EC005';
+    END IF;
+    DELETE FROM roster_requests r WHERE r.team_id = p_team;
+    RETURN QUERY SELECT t.team_name, t.tg_id FROM teams t WHERE t.id = p_team;
+END $$;
+
+-- Новый турнир с чистого листа: команды, сетка и запросы удаляются; админы, каналы и лимит остаются.
+CREATE OR REPLACE FUNCTION tournament_reset(p_actor bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM _require_owner(p_actor);
+    PERFORM pg_advisory_xact_lock(4242);
+    DELETE FROM matches;
+    DELETE FROM roster_requests;
+    DELETE FROM teams;
+    PERFORM setval('teams_id_seq', 1, false);
+    UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
+    UPDATE settings SET value = '1' WHERE key = 'registration_open';
+    UPDATE settings SET value = '0' WHERE key = 'checkin_open';
+END $$;
+
+REVOKE ALL ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
+    roster_request_put(bigint, jsonb), roster_request_mine(bigint), roster_request_list(),
+    roster_request_approve(bigint), roster_request_reject(bigint), tournament_reset(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
+    roster_request_put(bigint, jsonb), roster_request_mine(bigint), roster_request_list(),
+    roster_request_approve(bigint), roster_request_reject(bigint), tournament_reset(bigint) TO exotic_app;

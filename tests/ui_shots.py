@@ -13,15 +13,16 @@ P = lambda n, i: {"nick": n, "game_id": str(100000000 + i * 7919), "server": str
 TEAMS = [
     {"id": 1, "place": 1, "created": "03.12.2026 17:40", "team_name": "Dawn Breakers", "captain": "Ravil",
      "contact": "@ravil", "players": {"main": [P(f"Hero{i}", i) for i in range(5)], "subs": [P("Bench", 9)]},
-     "tg_id": 11, "tg_username": "ravil"},
+     "tg_id": 11, "tg_username": "ravil", "checked_in": "18:42"},
     {"id": 2, "place": 2, "created": "03.12.2026 18:02", "team_name": "<script>alert(1)</script>", "captain": "Xss",
      "contact": "@x", "players": {"main": [P("<img src=x onerror=alert(2)>", 1)] + [P("P", i) for i in range(4)], "subs": []},
-     "tg_id": 22, "tg_username": None},
+     "tg_id": 22, "tg_username": None, "checked_in": None},
 ]
 errors = []
 
 
 ROSTER_PUTS = []
+POSTS = []
 
 
 def handler(route, request):
@@ -83,7 +84,19 @@ def handler(route, request):
         ROSTER_PUTS.append(body)
         return route.fulfill(json={"ok": True, "changes": "Лес: Old → Fresh"})
     if path == "/panel-test/api/teams":
-        return route.fulfill(json={"taken": 2, "max_teams": 32, "teams": TEAMS, "sheets": True})
+        return route.fulfill(json={"taken": 2, "max_teams": 32, "teams": TEAMS, "sheets": True, "checkin_open": True,
+                                   "requests": [{"team_id": 1, "team_name": "Dawn Breakers", "created": "24.12 18:05",
+                                                 "changes": "Лес: Hero1 → <i>New</i>"}]})
+    if path.startswith("/panel-test/api/") and request.method == "POST":
+        POSTS.append((path, json.loads(request.post_data or "null")))
+        if path.endswith("/broadcast") or path.endswith("/checkin/start"):
+            return route.fulfill(json={"queued": 2})
+        if "/rounds/" in path:
+            return route.fulfill(json={"state": "locked", "champion": None, "rounds": [], "scheduled": 1})
+        return route.fulfill(json={"ok": True, "changes": "Лес: Hero1 → New"})
+    if path in ("/api/checkin", "/api/roster-request"):
+        POSTS.append((path, json.loads(request.post_data or "null")))
+        return route.fulfill(json={"ok": True, "team": "Dawn Breakers", "changes": "Мид: Hero2 → Swap"})
     return route.fulfill(status=404, json={"detail": "nope"})
 
 
@@ -160,11 +173,36 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "5-closed.png")
 
-    STATE["status"] = {"taken": 5, "max_teams": 32, "open": False, "registration_open": False, "bracket_state": "locked", "my_team": {**TEAMS[0]}}
+    MY = {**TEAMS[0], "match": {"no": 1, "round": "Полуфинал", "status": "upcoming", "opponent": "<b>Frost</b> Wolves",
+                                "starts": "25 декабря, 19:00", "lobby": "325554", "referee": "Ravil"},
+          "checkin": {"open": True, "done": None}, "request": None}
+    STATE["status"] = {"taken": 5, "max_teams": 32, "open": False, "registration_open": False, "bracket_state": "locked", "my_team": MY}
     pg = page(**mobile)
     pg.goto("http://ec.test/")
     pg.wait_for_timeout(300)
-    pg.screenshot(path=OUT / "6-mine.png")
+    assert "<b>Frost</b>" in pg.inner_text("#matchCard") and pg.query_selector("#matchCard b") is None, "match xss"
+    assert pg.is_visible("#checkinBtn") and "325554" in pg.inner_text("#matchCard")
+    pg.screenshot(path=OUT / "6-mine.png", full_page=True)
+    pg.click("#checkinBtn")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1][0] == "/api/checkin"
+    pg.click("#swapBtn")
+    pg.wait_for_timeout(200)
+    assert pg.is_visible("#viewSwap") and pg.input_value("#sw-m2-nick") == TEAMS[0]["players"]["main"][2]["nick"]
+    pg.fill("#sw-m2-nick", "Swap")
+    pg.screenshot(path=OUT / "6a-swap.png", full_page=True)
+    pg.click("#swapSubmit")
+    pg.wait_for_timeout(400)
+    body = POSTS[-1][1]
+    assert POSTS[-1][0] == "/api/roster-request" and body["players"]["main"][2]["nick"] == "Swap" and len(body["players"]["main"]) == 5
+    assert pg.is_visible("#viewHome")
+    MY.update(checkin={"open": True, "done": "18:42"}, request={"created": "24.12 18:45", "players": TEAMS[0]["players"]},
+              match={"no": 3, "round": "Финал", "status": "waiting", "opponent": None, "starts": None, "lobby": None, "referee": None})
+    pg = page(**mobile)
+    pg.goto("http://ec.test/")
+    pg.wait_for_timeout(300)
+    assert not pg.is_visible("#checkinBtn") and pg.is_visible("#swapPending")
+    pg.screenshot(path=OUT / "6c-mine-waiting.png", full_page=True)
     pg.click("#bracketBtn")
     pg.wait_for_timeout(300)
     assert "<b>xss</b>" in pg.inner_text("#bracket") and pg.query_selector("#bracket b") is None, "bracket xss"
@@ -178,18 +216,44 @@ with sync_playwright() as pw:
     pg.click('[data-tab="bracket"]')
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "7b-admin-bracket.png", full_page=True)
+    pg.click('.round-time')
+    pg.wait_for_timeout(200)
+    pg.fill("#mdRStart", "2026-12-26T19:00")
+    pg.screenshot(path=OUT / "7e-round-time.png")
+    pg.click("#mdOk")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/rounds/1/schedule", {"starts_at": "2026-12-26T19:00", "interval": 40}), POSTS[-1]
+    pg.click('[data-tab="bracket"]')
+    pg.wait_for_timeout(300)
     pg.click("button:text-is(\"Лобби\")")
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "7c-lobby-dialog.png")
     pg.click("#mdCancel")
     pg.click('[data-tab="settings"]')
     pg.wait_for_timeout(300)
-    pg.screenshot(path=OUT / "7d-settings.png")
+    assert pg.is_visible("#resetBtn"), "owner sees finish tournament"
+    pg.screenshot(path=OUT / "7d-settings.png", full_page=True)
+    pg.click("#resetBtn")
+    pg.fill("#mdConfirm", "ЗАВЕРШИТЬ")
+    pg.click("#mdOk")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/tournament/reset", {"confirm": "ЗАВЕРШИТЬ"}), POSTS[-1]
     pg.click('[data-tab="teams"]')
     pg.wait_for_timeout(400)
     pg.screenshot(path=OUT / "7-admin.png", full_page=True)
     assert "<script>alert(1)</script>" in pg.inner_text("#rows"), "xss text not shown literally"
     assert pg.query_selector("#rows script") is None and pg.query_selector("#rows img") is None, "markup injected"
+    assert "<i>New</i>" in pg.inner_text("#reqList") and pg.query_selector("#reqList i") is None, "request xss"
+    assert "Отметились 1 из 2" in pg.inner_text("#ciState"), pg.inner_text("#ciState")
+    pg.fill("#bcText", "Матчи переносятся на 20:00")
+    pg.click("#bcForm .btn")
+    pg.wait_for_timeout(200)
+    pg.click("#okBtn")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/broadcast", {"text": "Матчи переносятся на 20:00"}), POSTS[-1]
+    pg.click('#reqList .mini-btn:text-is("Одобрить")')
+    pg.wait_for_timeout(300)
+    assert POSTS[-1][0] == "/panel-test/api/roster-requests/1/approve"
     pg.click(".mini-btn.danger")
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "8-admin-confirm.png")
@@ -223,6 +287,9 @@ with sync_playwright() as pw:
     pg.goto("http://ec.test/panel-test")
     pg.wait_for_timeout(400)
     assert not pg.is_visible('[data-tab="admins"]'), "regular admin sees admins tab"
+    pg.click('[data-tab="settings"]')
+    pg.wait_for_timeout(200)
+    assert not pg.is_visible("#resetBtn"), "regular admin sees finish tournament"
     pg.click('[data-tab="profile"]')
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "9-admin-mobile.png", full_page=True)

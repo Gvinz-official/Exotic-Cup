@@ -1,6 +1,7 @@
 """HTTP-маршруты админки. Монтируются под секретным ADMIN_PATH, cookie живут только на этом пути."""
 import csv
 import io
+from datetime import datetime, timedelta, timezone
 from typing import NoReturn
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Request
@@ -10,6 +11,8 @@ from pydantic import BaseModel, Field
 import db
 from bracket import shape_bracket
 from roster import roster_changes, validate_roster
+import captain
+from bracket import round_title
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
 from admin_service import CODE_TTL, SESSION_TTL, AdminService, AuthError
@@ -57,6 +60,19 @@ class AdminPatchIn(BaseModel):
 
 class LimitIn(BaseModel):
     max_teams: int = Field(ge=1, le=1000)
+
+
+class BroadcastIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class RoundScheduleIn(BaseModel):
+    starts_at: str = Field(max_length=32)
+    interval: int = Field(ge=0, le=600)
+
+
+class ResetIn(BaseModel):
+    confirm: str = Field(max_length=40)
 
 
 class RosterIn(BaseModel):
@@ -274,7 +290,110 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     @r.get(base + "/api/teams")
     def teams(admin: dict = Depends(me)):
         st = db.info()
-        return {**st, "teams": db.list_teams(), "sheets": sheets.enabled}
+        requests = [{"team_id": q["team_id"], "team_name": q["team_name"], "created": q["created"],
+                     "changes": roster_changes(q["players"], q["requested"])} for q in db.roster_request_list()]
+        return {**st, "teams": db.list_teams(), "sheets": sheets.enabled,
+                "checkin_open": db.get_settings()["checkin_open"] == "1", "requests": requests}
+
+    # ---------- рассылка и чек-ин ----------
+
+    def _deliver(messages: list, actor: str, action: str) -> None:
+        ok, fail = captain.deliver_all(tell_captain, messages)
+        db.audit_add(actor, action, f"доставлено {ok}, не доставлено {fail}")
+
+    @r.post(base + "/api/broadcast")
+    def broadcast(data: BroadcastIn, bg: BackgroundTasks, admin: dict = Depends(me)):
+        text = data.text.strip()
+        if not text:
+            raise HTTPException(422, "Напишите текст сообщения")
+        ids = [t["tg_id"] for t in db.list_teams()]
+        if not ids:
+            raise HTTPException(409, "Пока нет ни одной команды")
+        db.audit_add(admin["login"], "рассылка капитанам", text[:300])
+        bg.add_task(_deliver, [(i, captain.broadcast_text(text), None) for i in ids],
+                    admin["login"], "рассылка: итог")
+        return {"queued": len(ids)}
+
+    @r.post(base + "/api/checkin/start")
+    def checkin_start(bg: BackgroundTasks, admin: dict = Depends(me)):
+        teams_all = db.list_teams()
+        if not teams_all:
+            raise HTTPException(409, "Пока нет ни одной команды")
+        db.checkin_start()
+        db.audit_add(admin["login"], "открыл чек-ин", f"команд: {len(teams_all)}")
+        on_change()
+        msgs = []
+        for t in teams_all:
+            prompt = captain.checkin_prompt(t["team_name"])
+            msgs.append((t["tg_id"], prompt["text"], prompt["reply_markup"]))
+        bg.add_task(_deliver, msgs, admin["login"], "чек-ин: сообщения")
+        return {"queued": len(msgs)}
+
+    @r.post(base + "/api/checkin/stop")
+    def checkin_stop(admin: dict = Depends(me)):
+        db.checkin_stop()
+        done = sum(1 for t in db.list_teams() if t["checked_in"])
+        db.audit_add(admin["login"], "закрыл чек-ин", f"отметились: {done}")
+        on_change()
+        return {"ok": True}
+
+    # ---------- запросы замены от капитанов ----------
+
+    @r.post(base + "/api/roster-requests/{team_id}/approve")
+    def approve_request(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        res = db.roster_request_approve(team_id)
+        changes = roster_changes(res["old_players"], res["new_players"])
+        db.audit_add(admin["login"], "одобрил замену", f"{res['team_name']}: {changes}"[:500])
+        on_change()
+        bg.add_task(mirror_all)
+        bg.add_task(tell_captain, res["tg_id"],
+                    f"✅ Замена в «{res['team_name']}» одобрена.\n{changes.replace('; ', chr(10))}")
+        return {"ok": True, "changes": changes}
+
+    @r.post(base + "/api/roster-requests/{team_id}/reject")
+    def reject_request(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        res = db.roster_request_reject(team_id)
+        if res is None:
+            raise HTTPException(404, "Команда не найдена")
+        db.audit_add(admin["login"], "отклонил замену", res["team_name"])
+        on_change()
+        bg.add_task(tell_captain, res["tg_id"],
+                    f"❌ Замена в «{res['team_name']}» отклонена. Подробности уточните у организаторов.")
+        return {"ok": True}
+
+    # ---------- завершение турнира ----------
+
+    @r.get(base + "/api/archive.csv")
+    def archive(admin: dict = Depends(me)):
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(HEADERS)
+        for t in db.list_teams():
+            w.writerow([_csv_safe(v) for v in team_to_row(t)])
+        rows = db.bracket_rows()
+        if rows:
+            total = max(x["round"] for x in rows)
+            w.writerow([])
+            w.writerow(["Матч", "Раунд", "Команда A", "Команда B", "Победитель", "Техническое", "Время"])
+            for no, x in enumerate(sorted(rows, key=lambda y: (y["round"], y["slot"])), 1):
+                win = x["team_a_name"] if x["winner"] and x["winner"] == x["team_a"] else \
+                    x["team_b_name"] if x["winner"] else ""
+                w.writerow([_csv_safe(v) for v in (no, round_title(x["round"], total), x["team_a_name"] or "",
+                            x["team_b_name"] or "", win or "", "да" if x.get("technical") else "",
+                            x["starts_at"].isoformat(timespec="minutes") if x.get("starts_at") else "")])
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="exotic-cup-archive.csv"'})
+
+    @r.post(base + "/api/tournament/reset")
+    def tournament_reset(data: ResetIn, bg: BackgroundTasks, actor: dict = Depends(owner)):
+        if data.confirm.strip().upper() != "ЗАВЕРШИТЬ":
+            raise HTTPException(422, "Впишите слово ЗАВЕРШИТЬ, чтобы подтвердить")
+        taken = db.status()["taken"]
+        db.tournament_reset(actor["id"])
+        db.audit_add(actor["login"], "завершил турнир", f"удалено команд: {taken}")
+        on_change()
+        bg.add_task(mirror_all)
+        return {"ok": True}
 
     @r.post(base + "/api/limit")
     def set_limit(data: LimitIn, admin: dict = Depends(me)):
@@ -445,6 +564,24 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                      f"{_match_label(match_id)}{': ' + data.starts_at.replace('T', ' ') if starts and data.starts_at else ''}")
         on_change()
         return shape_bracket(db.bracket_rows(), "locked")
+
+    @r.post(base + "/api/rounds/{round_no}/schedule")
+    def round_schedule(data: RoundScheduleIn, round_no: int = Path(ge=1, le=20), admin: dict = Depends(me)):
+        start = _time_or_422(data.starts_at)
+        if start is None:
+            raise HTTPException(422, "Укажите время начала")
+        if start < datetime.now(timezone.utc) - timedelta(minutes=5):
+            raise HTTPException(422, "Время должно быть в будущем")
+        ready = sorted((x for x in db.bracket_rows() if x["round"] == round_no and x["winner"] is None
+                        and x["team_a"] is not None and x["team_b"] is not None), key=lambda x: x["slot"])
+        if not ready:
+            raise HTTPException(409, "В этом раунде нет матчей, где уже известны обе команды")
+        for i, x in enumerate(ready):
+            db.match_schedule(x["id"], start + timedelta(minutes=data.interval * i))
+        db.audit_add(admin["login"], "время раунда",
+                     f"раунд {round_no}: {len(ready)} матч(ей) с {data.starts_at.replace('T', ' ')}, шаг {data.interval} мин")
+        on_change()
+        return {**shape_bracket(db.bracket_rows(), "locked"), "scheduled": len(ready)}
 
     @r.post(base + "/api/matches/{match_id}/lobby")
     def match_lobby(data: LobbyIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
