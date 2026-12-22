@@ -91,3 +91,17 @@ def test_photo_limiter():
     lim = PhotoLimiter(limit=2, window=600)
     assert lim.allow(1, 0) and lim.allow(1, 1) and not lim.allow(1, 2)
     assert lim.allow(2, 2) and lim.allow(1, 601)
+
+
+def test_request_note_builds_three_lines():
+    from captain import request_note
+    assert request_note(" Hero1 (лес) ", "NewGuy · 123456789", "  аккаунт\nпродан ") == \
+        "Кого заменить: Hero1 (лес)\nНа кого: NewGuy · 123456789\nПричина: аккаунт продан"
+
+
+def test_request_note_requires_each_field():
+    import pytest
+    from captain import request_note
+    for args in (("", "B", "причина"), ("A", " ", "причина"), ("A", "B", "x"), ("A" * 201, "B", "причина")):
+        with pytest.raises(ValueError):
+            request_note(*args)

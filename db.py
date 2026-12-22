@@ -239,8 +239,8 @@ def team_checkin(tg_id: int) -> str:
     return _call("SELECT team_checkin(%s) AS name", (tg_id,))[0]["name"]
 
 
-def roster_request_put(tg_id: int, players: dict) -> str:
-    return _call("SELECT roster_request_put(%s, %s) AS name", (tg_id, Jsonb(players)))[0]["name"]
+def roster_request_put(tg_id: int, note: str) -> str:
+    return _call("SELECT roster_request_put(%s, %s) AS name", (tg_id, note))[0]["name"]
 
 
 def roster_request_mine(tg_id: int) -> dict | None:
@@ -251,12 +251,8 @@ def roster_request_list() -> list[dict]:
     return _call("SELECT * FROM roster_request_list()")
 
 
-def roster_request_approve(team_id: int) -> dict:
-    return _call("SELECT * FROM roster_request_approve(%s)", (team_id,))[0]
-
-
-def roster_request_reject(team_id: int) -> dict | None:
-    return _one(_call("SELECT * FROM roster_request_reject(%s)", (team_id,)))
+def roster_request_close(team_id: int) -> dict | None:
+    return _one(_call("SELECT * FROM roster_request_close(%s)", (team_id,)))
 
 
 def tournament_reset(actor_id: int) -> None:

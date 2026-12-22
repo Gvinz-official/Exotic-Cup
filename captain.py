@@ -93,3 +93,15 @@ class PhotoLimiter:
         if len(self.hits) > 5000:
             self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < self.window}
         return True
+
+
+def request_note(who: str, to: str, reason: str) -> str:
+    """Запрос замены от капитана: три поля в одну заметку для админа."""
+    def clean(value, lo, hi, label):
+        text = " ".join(str(value or "").split())
+        if not lo <= len(text) <= hi:
+            raise ValueError(f"{label}: от {lo} до {hi} символов")
+        return text
+    return (f"Кого заменить: {clean(who, 1, 200, 'Кого заменить')}\n"
+            f"На кого: {clean(to, 1, 200, 'На кого')}\n"
+            f"Причина: {clean(reason, 3, 300, 'Причина')}")

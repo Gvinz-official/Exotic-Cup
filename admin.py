@@ -290,8 +290,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     @r.get(base + "/api/teams")
     def teams(admin: dict = Depends(me)):
         st = db.info()
-        requests = [{"team_id": q["team_id"], "team_name": q["team_name"], "created": q["created"],
-                     "changes": roster_changes(q["players"], q["requested"])} for q in db.roster_request_list()]
+        requests = db.roster_request_list()
         return {**st, "teams": db.list_teams(), "sheets": sheets.enabled,
                 "checkin_open": db.get_settings()["checkin_open"] == "1", "requests": requests}
 
@@ -339,26 +338,26 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     # ---------- запросы замены от капитанов ----------
 
-    @r.post(base + "/api/roster-requests/{team_id}/approve")
-    def approve_request(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
-        res = db.roster_request_approve(team_id)
-        changes = roster_changes(res["old_players"], res["new_players"])
-        db.audit_add(admin["login"], "одобрил замену", f"{res['team_name']}: {changes}"[:500])
-        on_change()
-        bg.add_task(mirror_all)
-        bg.add_task(tell_captain, res["tg_id"],
-                    f"✅ Замена в «{res['team_name']}» одобрена.\n{changes.replace('; ', chr(10))}")
-        return {"ok": True, "changes": changes}
-
-    @r.post(base + "/api/roster-requests/{team_id}/reject")
-    def reject_request(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
-        res = db.roster_request_reject(team_id)
+    @r.post(base + "/api/roster-requests/{team_id}/done")
+    def request_done(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        res = db.roster_request_close(team_id)
         if res is None:
             raise HTTPException(404, "Команда не найдена")
-        db.audit_add(admin["login"], "отклонил замену", res["team_name"])
+        db.audit_add(admin["login"], "выполнил запрос замены", res["team_name"])
         on_change()
         bg.add_task(tell_captain, res["tg_id"],
-                    f"❌ Замена в «{res['team_name']}» отклонена. Подробности уточните у организаторов.")
+                    f"✅ Запрос замены «{res['team_name']}» выполнен. Актуальный состав — в приложении турнира.")
+        return {"ok": True}
+
+    @r.post(base + "/api/roster-requests/{team_id}/reject")
+    def request_reject(bg: BackgroundTasks, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        res = db.roster_request_close(team_id)
+        if res is None:
+            raise HTTPException(404, "Команда не найдена")
+        db.audit_add(admin["login"], "отклонил запрос замены", res["team_name"])
+        on_change()
+        bg.add_task(tell_captain, res["tg_id"],
+                    f"❌ Запрос замены «{res['team_name']}» отклонён. Подробности уточните у организаторов.")
         return {"ok": True}
 
     # ---------- завершение турнира ----------

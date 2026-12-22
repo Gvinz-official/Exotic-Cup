@@ -86,7 +86,7 @@ def handler(route, request):
     if path == "/panel-test/api/teams":
         return route.fulfill(json={"taken": 2, "max_teams": 32, "teams": TEAMS, "sheets": True, "checkin_open": True,
                                    "requests": [{"team_id": 1, "team_name": "Dawn Breakers", "created": "24.12 18:05",
-                                                 "changes": "Лес: Hero1 → <i>New</i>"}]})
+                                                 "note": "Кого заменить: Hero1 (лес)\nНа кого: <i>New</i> · 123456789\nПричина: аккаунт продан"}]})
     if path.startswith("/panel-test/api/") and request.method == "POST":
         POSTS.append((path, json.loads(request.post_data or "null")))
         if path.endswith("/broadcast") or path.endswith("/checkin/start"):
@@ -188,15 +188,21 @@ with sync_playwright() as pw:
     assert POSTS[-1][0] == "/api/checkin"
     pg.click("#swapBtn")
     pg.wait_for_timeout(200)
-    assert pg.is_visible("#viewSwap") and pg.input_value("#sw-m2-nick") == TEAMS[0]["players"]["main"][2]["nick"]
-    pg.fill("#sw-m2-nick", "Swap")
+    assert pg.is_visible("#viewSwap")
+    n_posts = len(POSTS)
+    pg.fill("#swWho", "Hero2 (мид)")
+    pg.click("#swapSubmit")
+    pg.wait_for_timeout(200)
+    assert len(POSTS) == n_posts and pg.get_attribute("#swTo", "aria-invalid") == "true", "empty fields must block"
+    pg.fill("#swTo", "Swap · 123456789 (2101)")
+    pg.fill("#swWhy", "Аккаунт продан")
     pg.screenshot(path=OUT / "6a-swap.png", full_page=True)
     pg.click("#swapSubmit")
     pg.wait_for_timeout(400)
-    body = POSTS[-1][1]
-    assert POSTS[-1][0] == "/api/roster-request" and body["players"]["main"][2]["nick"] == "Swap" and len(body["players"]["main"]) == 5
+    assert POSTS[-1] == ("/api/roster-request", {"init_data": "", "who": "Hero2 (мид)", "to": "Swap · 123456789 (2101)",
+                                                 "reason": "Аккаунт продан"}), POSTS[-1]
     assert pg.is_visible("#viewHome")
-    MY.update(checkin={"open": True, "done": "18:42"}, request={"created": "24.12 18:45", "players": TEAMS[0]["players"]},
+    MY.update(checkin={"open": True, "done": "18:42"}, request={"created": "24.12 18:45", "note": "Кого заменить: Hero2\nНа кого: Swap\nПричина: продан"},
               match={"no": 3, "round": "Финал", "status": "waiting", "opponent": None, "starts": None, "lobby": None, "referee": None})
     pg = page(**mobile)
     pg.goto("http://ec.test/")
@@ -251,9 +257,11 @@ with sync_playwright() as pw:
     pg.click("#okBtn")
     pg.wait_for_timeout(300)
     assert POSTS[-1] == ("/panel-test/api/broadcast", {"text": "Матчи переносятся на 20:00"}), POSTS[-1]
-    pg.click('#reqList .mini-btn:text-is("Одобрить")')
+    pg.click('#reqList .mini-btn:text-is("Готово")')
+    pg.wait_for_timeout(200)
+    pg.click("#okBtn")
     pg.wait_for_timeout(300)
-    assert POSTS[-1][0] == "/panel-test/api/roster-requests/1/approve"
+    assert POSTS[-1][0] == "/panel-test/api/roster-requests/1/done", POSTS[-1]
     pg.click(".mini-btn.danger")
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "8-admin-confirm.png")

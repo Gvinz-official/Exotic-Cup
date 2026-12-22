@@ -33,29 +33,24 @@ DO $$ BEGIN PERFORM checkin_start(); END $$;
 SELECT pg_temp.expect_err($q$SELECT team_checkin(123)$q$, 'EC005');
 DO $$ BEGIN PERFORM checkin_stop(); END $$;
 
--- Запрос замены: один на команду, повторный заменяет прежний
-SELECT pg_temp.expect_err($q$SELECT roster_request_put(123, '{"main":[],"subs":[]}')$q$, 'EC005');
+-- Запрос замены: текст капитана, один на команду, повторный заменяет прежний
+SELECT pg_temp.expect_err($q$SELECT roster_request_put(123, 'Заменить A1 на N1')$q$, 'EC005');
+SELECT pg_temp.expect_err($q$SELECT roster_request_put(880001, '  ')$q$, 'EC004');
 DO $$
-DECLARE r record; v_b bigint;
+DECLARE r record;
 BEGIN
-  ASSERT roster_request_put(880001, '{"main":[{"nick":"X"}],"subs":[]}') = 'Alpha', 'put';
-  ASSERT roster_request_put(880001, '{"main":[{"nick":"A2"}],"subs":[]}') = 'Alpha', 'replace';
+  ASSERT roster_request_put(880001, 'первый текст') = 'Alpha', 'put';
+  ASSERT roster_request_put(880001, '  Заменить A1 на N1, аккаунт продан  ') = 'Alpha', 'replace';
   ASSERT (SELECT count(*) FROM roster_request_list()) = 1, 'one per team';
   SELECT * INTO r FROM roster_request_list();
-  ASSERT r.team_name = 'Alpha' AND r.players->'main'->0->>'nick' = 'A1'
-         AND r.requested->'main'->0->>'nick' = 'A2', 'old and new roster';
-  ASSERT (SELECT pending FROM roster_request_mine(880001)) IS NOT NULL, 'captain sees pending';
-  SELECT * INTO r FROM roster_request_approve(r.team_id);
-  ASSERT r.tg_id = 880001 AND r.old_players->'main'->0->>'nick' = 'A1', 'approve returns old';
-  ASSERT (SELECT players->'main'->0->>'nick' FROM teams WHERE tg_id = 880001) = 'A2', 'applied';
+  ASSERT r.team_name = 'Alpha' AND r.note = 'Заменить A1 на N1, аккаунт продан', 'note trimmed and replaced';
+  ASSERT (SELECT note FROM roster_request_mine(880001)) = r.note, 'captain sees pending';
+  SELECT * INTO r FROM roster_request_close(r.team_id);
+  ASSERT r.tg_id = 880001 AND r.team_name = 'Alpha', 'close returns captain';
+  ASSERT (SELECT players->'main'->0->>'nick' FROM teams WHERE tg_id = 880001) = 'A1', 'roster untouched';
   ASSERT (SELECT count(*) FROM roster_request_list()) = 0, 'request removed';
-  PERFORM roster_request_put(880002, '{"main":[{"nick":"Z"}],"subs":[]}');
-  SELECT id INTO v_b FROM teams WHERE tg_id = 880002;
-  ASSERT (SELECT tg_id FROM roster_request_reject(v_b)) = 880002, 'reject returns captain';
-  ASSERT (SELECT players->'main'->0->>'nick' FROM teams WHERE tg_id = 880002) = 'B1', 'not applied';
-  ASSERT (SELECT count(*) FROM roster_request_list()) = 0, 'rejected removed';
 END $$;
-SELECT pg_temp.expect_err($q$SELECT * FROM roster_request_approve(999999)$q$, 'EC005');
+SELECT pg_temp.expect_err($q$SELECT * FROM roster_request_close(999999)$q$, 'EC005');
 
 -- Завершение турнира: только главный админ; админы и каналы остаются
 DO $$ BEGIN
@@ -63,7 +58,7 @@ DO $$ BEGIN
     INSERT INTO admins (login, pw_hash, is_owner) VALUES ('boss_t', 'h', true);
   END IF;
   INSERT INTO admins (login, pw_hash, is_owner) VALUES ('helper_t', 'h', false);
-  PERFORM roster_request_put(880002, '{"main":[{"nick":"Z"}],"subs":[]}');
+  PERFORM roster_request_put(880002, 'Заменить B1 на Z');
 END $$;
 SELECT pg_temp.expect_err($q$SELECT tournament_reset((SELECT id FROM admins WHERE login = 'helper_t'))$q$, 'EC020');
 DO $$ BEGIN

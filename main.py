@@ -24,7 +24,7 @@ import keepalive  # noqa: E402
 import notify  # noqa: E402
 import overlay  # noqa: E402
 from notifier import Notifier  # noqa: E402
-from roster import clean_text, roster_changes, validate_roster  # noqa: E402
+from roster import clean_text, validate_roster  # noqa: E402
 import captain  # noqa: E402
 import time as _time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
@@ -180,7 +180,7 @@ def captain_view(team: dict, bracket_state: str) -> dict:
     view["checkin"] = {"open": settings_cache.get(db.get_settings)["checkin_open"] == "1",
                        "done": team.get("checked_in")}
     req = db.roster_request_mine(team["tg_id"])
-    view["request"] = {"created": req["created"], "players": req["pending"]} if req else None
+    view["request"] = {"created": req["created"], "note": req["note"]} if req else None
     return view
 
 
@@ -203,7 +203,9 @@ def api_status(data: StatusIn):
 
 class RosterRequestIn(BaseModel):
     init_data: str
-    players: dict
+    who: str = Field(max_length=400)
+    to: str = Field(max_length=400)
+    reason: str = Field(max_length=600)
 
 
 def _captain_tg(init_data: str) -> int:
@@ -222,21 +224,15 @@ def api_checkin(data: StatusIn):
 
 @app.post("/api/roster-request")
 def api_roster_request(data: RosterRequestIn, bg: BackgroundTasks):
+    """Капитан описывает замену словами; состав меняет организатор в панели."""
     tg_id = _captain_tg(data.init_data)
     try:
-        players = validate_roster(data.players)
+        note = captain.request_note(data.who, data.to, data.reason)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
-    team = db.team_by_tg(tg_id)
-    if not team:
-        raise HTTPException(404, "Команда не найдена")
-    changes = roster_changes(team["players"], players)
-    if changes == "без изменений":
-        raise HTTPException(422, "Состав не изменился: замените хотя бы одного игрока")
-    db.roster_request_put(tg_id, players)
-    bg.add_task(notify_admin, f"✏️ Запрос замены от «{team['team_name']}»:\n{changes.replace('; ', chr(10))}\n"
-                              "Одобрить или отклонить — в панели, раздел «Команды».")
-    return {"ok": True, "changes": changes}
+    name = db.roster_request_put(tg_id, note)
+    bg.add_task(notify_admin, f"✏️ Запрос замены от «{name}»:\n{note}\n\nРешение — в панели, раздел «Команды».")
+    return {"ok": True}
 
 
 # ---------- Бот: чек-ин и скрины результатов ----------

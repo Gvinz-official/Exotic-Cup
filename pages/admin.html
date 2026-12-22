@@ -543,11 +543,14 @@
     $("reqBox").classList.toggle("hidden", !list.length);
     $("reqList").replaceChildren(...list.map((q) => {
       const box = el("div", "req");
-      box.append(el("b", null, q.team_name), el("div", null, q.changes), el("small", null, `Запрос от ${q.created}`));
+      const note = el("div", null, q.note); note.style.whiteSpace = "pre-line";
+      box.append(el("b", null, q.team_name), note, el("small", null, `Запрос от ${q.created}`));
       const row = el("div", "act");
-      row.append(btn("Одобрить", null, async () => {
-        try { const j = await send(`/roster-requests/${q.team_id}/approve`, "POST"); toast(`Замена одобрена: ${j.changes}`, true); loadTeams(); } catch (e) { toast(e.message); }
-      }), btn("Отклонить", "danger", () => ask("Отклонить замену?", `Капитан «${q.team_name}» получит сообщение, что замена отклонена.`, "Отклонить", async () => {
+      const team = teams.find((t) => t.id === q.team_id);
+      if (team) row.append(btn("Изменить состав", null, () => rosterDialog(team)));
+      row.append(btn("Готово", null, () => ask("Замена выполнена?", `Капитан «${q.team_name}» получит сообщение, что замена сделана. Сначала обновите состав кнопкой «Изменить состав».`, "Готово", async () => {
+        try { await send(`/roster-requests/${q.team_id}/done`, "POST"); toast("Запрос закрыт, капитан получит сообщение", true); loadTeams(); } catch (e) { toast(e.message); }
+      })), btn("Отклонить", "danger", () => ask("Отклонить замену?", `Капитан «${q.team_name}» получит сообщение, что замена отклонена.`, "Отклонить", async () => {
         try { await send(`/roster-requests/${q.team_id}/reject`, "POST"); toast("Запрос отклонён", true); loadTeams(); } catch (e) { toast(e.message); }
       })));
       box.append(row); return box;

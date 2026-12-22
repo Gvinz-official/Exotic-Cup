@@ -824,55 +824,51 @@ END $$;
 
 CREATE TABLE IF NOT EXISTS roster_requests (
     team_id    bigint PRIMARY KEY REFERENCES teams(id) ON DELETE CASCADE,
-    players    jsonb NOT NULL,
+    players    jsonb,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Запрос — текст капитана (кого, на кого, причина); состав меняет админ.
+ALTER TABLE roster_requests ADD COLUMN IF NOT EXISTS note text;
+ALTER TABLE roster_requests ALTER COLUMN players DROP NOT NULL;
 REVOKE ALL ON roster_requests FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION roster_request_put(p_tg bigint, p_players jsonb) RETURNS text
+DROP FUNCTION IF EXISTS roster_request_put(bigint, jsonb);
+DROP FUNCTION IF EXISTS roster_request_mine(bigint);
+DROP FUNCTION IF EXISTS roster_request_list();
+DROP FUNCTION IF EXISTS roster_request_approve(bigint);
+DROP FUNCTION IF EXISTS roster_request_reject(bigint);
+
+CREATE OR REPLACE FUNCTION roster_request_put(p_tg bigint, p_note text) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE v_id bigint; v_name text;
 BEGIN
+    IF char_length(btrim(COALESCE(p_note, ''))) NOT BETWEEN 5 AND 800 THEN
+        RAISE EXCEPTION 'Опишите замену' USING ERRCODE = 'EC004';
+    END IF;
     SELECT id, team_name INTO v_id, v_name FROM teams WHERE tg_id = p_tg;
     IF v_id IS NULL THEN
         RAISE EXCEPTION 'Команда не найдена' USING ERRCODE = 'EC005';
     END IF;
-    INSERT INTO roster_requests (team_id, players) VALUES (v_id, p_players)
-    ON CONFLICT (team_id) DO UPDATE SET players = EXCLUDED.players, created_at = now();
+    INSERT INTO roster_requests (team_id, note) VALUES (v_id, btrim(p_note))
+    ON CONFLICT (team_id) DO UPDATE SET note = EXCLUDED.note, players = NULL, created_at = now();
     RETURN v_name;
 END $$;
 
-CREATE OR REPLACE FUNCTION roster_request_mine(p_tg bigint) RETURNS TABLE (pending jsonb, created text)
+CREATE FUNCTION roster_request_mine(p_tg bigint) RETURNS TABLE (note text, created text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-    SELECT r.players, to_char(r.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM HH24:MI')
+    SELECT COALESCE(r.note, ''), to_char(r.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM HH24:MI')
     FROM roster_requests r JOIN teams t ON t.id = r.team_id WHERE t.tg_id = p_tg;
 $$;
 
-CREATE OR REPLACE FUNCTION roster_request_list()
-RETURNS TABLE (team_id bigint, team_name text, players jsonb, requested jsonb, created text)
+CREATE FUNCTION roster_request_list() RETURNS TABLE (team_id bigint, team_name text, note text, created text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-    SELECT t.id, t.team_name, t.players, r.players,
+    SELECT t.id, t.team_name, COALESCE(r.note, ''),
            to_char(r.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM HH24:MI')
     FROM roster_requests r JOIN teams t ON t.id = r.team_id ORDER BY r.created_at;
 $$;
 
-CREATE OR REPLACE FUNCTION roster_request_approve(p_team bigint)
-RETURNS TABLE (team_name text, tg_id bigint, old_players jsonb, new_players jsonb)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE v_new jsonb;
-BEGIN
-    PERFORM pg_advisory_xact_lock(4242);
-    DELETE FROM roster_requests r WHERE r.team_id = p_team RETURNING r.players INTO v_new;
-    IF v_new IS NULL THEN
-        RAISE EXCEPTION 'Запрос не найден' USING ERRCODE = 'EC005';
-    END IF;
-    RETURN QUERY
-        WITH old AS (SELECT t.players FROM teams t WHERE t.id = p_team)
-        UPDATE teams t SET players = v_new FROM old WHERE t.id = p_team
-        RETURNING t.team_name, t.tg_id, old.players, v_new;
-END $$;
-
-CREATE OR REPLACE FUNCTION roster_request_reject(p_team bigint) RETURNS TABLE (team_name text, tg_id bigint)
+-- Закрыть запрос (выполнен или отклонён): вернёт команду, чтобы написать капитану.
+CREATE OR REPLACE FUNCTION roster_request_close(p_team bigint) RETURNS TABLE (team_name text, tg_id bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM roster_requests r WHERE r.team_id = p_team) THEN
@@ -898,8 +894,8 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
-    roster_request_put(bigint, jsonb), roster_request_mine(bigint), roster_request_list(),
-    roster_request_approve(bigint), roster_request_reject(bigint), tournament_reset(bigint) FROM PUBLIC;
+    roster_request_put(bigint, text), roster_request_mine(bigint), roster_request_list(),
+    roster_request_close(bigint), tournament_reset(bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
-    roster_request_put(bigint, jsonb), roster_request_mine(bigint), roster_request_list(),
-    roster_request_approve(bigint), roster_request_reject(bigint), tournament_reset(bigint) TO exotic_app;
+    roster_request_put(bigint, text), roster_request_mine(bigint), roster_request_list(),
+    roster_request_close(bigint), tournament_reset(bigint) TO exotic_app;
