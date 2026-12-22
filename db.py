@@ -261,8 +261,8 @@ def tournament_reset(actor_id: int) -> None:
 
 # ---------- судья, заметки, лист ожидания, напоминания админам ----------
 
-def admin_set_judge(actor_id: int, admin_id: int, judge: bool) -> None:
-    _call("SELECT admin_set_judge(%s, %s, %s)", (actor_id, admin_id, judge))
+def admin_set_role(actor_id: int, admin_id: int, role: str) -> None:
+    _call("SELECT admin_set_role(%s, %s, %s)", (actor_id, admin_id, role))
 
 
 def team_notes() -> dict[int, str]:

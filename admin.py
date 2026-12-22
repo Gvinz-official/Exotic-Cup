@@ -2,7 +2,7 @@
 import csv
 import io
 from datetime import datetime, timedelta, timezone
-from typing import NoReturn
+from typing import Literal, NoReturn
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -56,7 +56,7 @@ class AdminPatchIn(BaseModel):
     password: str | None = Field(default=None, max_length=200)
     active: bool | None = None
     reset_2fa: bool | None = None
-    judge: bool | None = None
+    role: Literal["admin", "judge", "senior"] | None = None
 
 
 class LimitIn(BaseModel):
@@ -160,6 +160,12 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             raise HTTPException(403, "Это может только главный администратор")
         return admin
 
+    def senior(admin: dict = Depends(me)) -> dict:
+        """Главный или старший админ: журнал, список админов, завершение турнира."""
+        if not (admin["is_owner"] or admin.get("is_senior")):
+            raise HTTPException(403, "Это может только главный или старший администратор")
+        return admin
+
     # ---------- страница ----------
 
     @r.get(base)
@@ -221,7 +227,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     @r.get(base + "/api/me")
     def profile(admin: dict = Depends(me)):
         return {**{k: admin[k] for k in ("id", "login", "is_owner", "twofa", "tg_chat_id")},
-                "is_judge": bool(admin.get("is_judge"))}
+                "is_judge": bool(admin.get("is_judge")), "is_senior": bool(admin.get("is_senior"))}
 
     @r.post(base + "/api/me/password")
     def change_password(data: PasswordIn, admin: dict = Depends(me)):
@@ -264,7 +270,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     # ---------- администраторы (только главный) ----------
 
     @r.get(base + "/api/admins")
-    def list_admins(actor: dict = Depends(owner)):
+    def list_admins(actor: dict = Depends(senior)):
         try:
             return {"admins": svc.list_admins(actor)}
         except AuthError as exc:
@@ -285,11 +291,11 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                 svc.update_admin(actor, admin_id, data.login, data.password, data.active, data.reset_2fa)
         except AuthError as exc:
             fail(exc)
-        if data.judge is not None:
-            db.admin_set_judge(actor["id"], admin_id, data.judge)
+        if data.role is not None:
+            db.admin_set_role(actor["id"], admin_id, data.role)
             target = db.admin_by_id(admin_id)
-            db.audit_add(actor["login"], "назначил судьёй" if data.judge else "снял роль судьи",
-                         target["login"] if target else f"#{admin_id}")
+            label = {"admin": "администратор", "judge": "судья", "senior": "старший администратор"}[data.role]
+            db.audit_add(actor["login"], "сменил роль", f"{target['login'] if target else '#' + str(admin_id)}: {label}")
         return {"ok": True}
 
     @r.delete(base + "/api/admins/{admin_id}")
@@ -301,7 +307,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         return {"ok": True}
 
     @r.get(base + "/api/audit")
-    def audit(actor: dict = Depends(owner)):
+    def audit(actor: dict = Depends(senior)):
         try:
             return {"entries": svc.audit_log(actor)}
         except AuthError as exc:
@@ -441,7 +447,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                         headers={"Content-Disposition": 'attachment; filename="exotic-cup-archive.csv"'})
 
     @r.post(base + "/api/tournament/reset")
-    def tournament_reset(data: ResetIn, bg: BackgroundTasks, actor: dict = Depends(owner)):
+    def tournament_reset(data: ResetIn, bg: BackgroundTasks, actor: dict = Depends(senior)):
         if data.confirm.strip().upper() != "ЗАВЕРШИТЬ":
             raise HTTPException(422, "Впишите слово ЗАВЕРШИТЬ, чтобы подтвердить")
         taken = db.status()["taken"]

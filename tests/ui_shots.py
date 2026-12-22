@@ -324,15 +324,30 @@ with sync_playwright() as pw:
     pg.click('[data-tab="admins"]')
     pg.wait_for_timeout(300)
     assert "<img src=x" in pg.inner_text("#adminRows") and pg.query_selector("#adminRows img") is None, "admin xss"
-    pg.click('#adminRows .mini-btn:text-is("Сделать судьёй")')
+    pg.select_option('#adminRows select', "senior")
     pg.wait_for_timeout(300)
-    assert POSTS[-1] == ("/panel-test/api/admins/2", {"judge": True}), POSTS[-1]
+    assert POSTS[-1] == ("/panel-test/api/admins/2", {"role": "senior"}), POSTS[-1]
     pg.click("#adminRows .mini-btn")
     pg.wait_for_timeout(200)
     pg.screenshot(path=OUT / "12-admins.png", full_page=True)
     pg.click('[data-tab="audit"]')
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "13-audit.png")
+
+    STATE["me"] = {"id": 4, "login": "vice", "is_owner": False, "is_senior": True, "twofa": False, "tg_chat_id": None}
+    pg = page(viewport={"width": 1280, "height": 800})
+    pg.goto("http://ec.test/panel-test")
+    pg.wait_for_timeout(400)
+    assert pg.is_visible('[data-tab="audit"]') and pg.is_visible('[data-tab="admins"]'), "senior sees journal and admins"
+    assert pg.inner_text("#whoRole") == "старший администратор"
+    pg.click('[data-tab="admins"]')
+    pg.wait_for_timeout(300)
+    assert not pg.is_visible("#addAdmin") and pg.query_selector("#adminRows select") is None
+    assert pg.query_selector("#adminRows .mini-btn") is None, "senior must not manage admins"
+    pg.screenshot(path=OUT / "16-senior-admins.png", full_page=True)
+    pg.click('[data-tab="settings"]')
+    pg.wait_for_timeout(200)
+    assert pg.is_visible("#resetBtn"), "senior can finish tournament"
 
     STATE["me"] = {"id": 3, "login": "ref", "is_owner": False, "is_judge": True, "twofa": False, "tg_chat_id": None}
     pg = page(viewport={"width": 1280, "height": 800})

@@ -127,6 +127,8 @@
   .roster span { color: var(--muted); display: inline-block; min-width: 58px; }
   .act { display: flex; gap: 6px; flex-wrap: wrap; }
   .judge .mgr-only { display: none !important; }
+  .not-boss .boss-only { display: none !important; }
+  .role-select { width: auto; padding: 6px 8px; font-size: 12px; }
   .warnbox { border: 1px solid rgba(255,160,90,.6); border-radius: 8px; padding: 12px; background: rgba(60,25,10,.35); }
   .warnbox li { margin: 4px 0; }
   .tnote { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--gold); background: rgba(232,181,74,.08);
@@ -378,7 +380,7 @@
 
   <!-- Админы (главный) -->
   <div id="tab-admins" class="hidden">
-    <section class="frame">
+    <section class="frame boss-only">
       <h2 class="gold-text">Добавить администратора</h2>
       <form id="addAdmin" class="inline">
         <div><label for="newLogin">Логин</label><input id="newLogin" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="латиница, цифры, . _ -" required></div>
@@ -386,6 +388,7 @@
         <button class="btn" type="submit">Добавить</button>
       </form>
       <p class="note">Передайте логин и пароль администратору лично. Он сможет сменить пароль и включить вход с кодом в своём профиле.</p>
+      <p class="note">Роли: <b>администратор</b> — всё о командах и сетке; <b>старший</b> — как главный, но без управления админами; <b>судья</b> — только результаты, время, лобби, сообщения матчам и заметки.</p>
     </section>
     <section class="frame">
       <h2 class="gold-text">Администраторы</h2>
@@ -492,9 +495,12 @@
   // ---------- профиль ----------
   function renderProfile() {
     $("who").textContent = me.login;
-    $("whoRole").textContent = me.is_owner ? "главный администратор" : me.is_judge ? "судья" : "администратор";
+    $("whoRole").textContent = me.is_owner ? "главный администратор" : me.is_senior ? "старший администратор"
+      : me.is_judge ? "судья" : "администратор";
     document.body.classList.toggle("judge", !!me.is_judge);
-    document.querySelectorAll('[data-tab="admins"],[data-tab="audit"],.owner-only').forEach((b) => b.classList.toggle("hidden", !me.is_owner));
+    document.body.classList.toggle("not-boss", !me.is_owner);
+    const top = me.is_owner || me.is_senior;
+    document.querySelectorAll('[data-tab="admins"],[data-tab="audit"],.owner-only').forEach((b) => b.classList.toggle("hidden", !top));
     $("tfaOff").classList.toggle("hidden", me.twofa);
     $("tfaOn").classList.toggle("hidden", !me.twofa);
     $("tfaOnText").textContent = `Включён. Коды приходят в чат ${me.tg_chat_id}.`;
@@ -928,17 +934,24 @@
         const tr = el("tr");
         const name = el("td"); name.append(el("b", null, a.login)); if (a.is_owner) name.append(el("span", "badge", "главный"));
         if (a.is_judge) name.append(el("span", "badge", "судья"));
+        if (a.is_senior) name.append(el("span", "badge", "старший"));
         tr.append(name);
         const st = el("td"); st.append(el("span", "badge " + (a.active ? "ok" : "off"), a.active ? "активен" : "отключён")); tr.append(st);
         tr.append(el("td", null, a.twofa ? "включён" : "выключен"), el("td", null, a.created));
         const act = el("td", "act");
-        if (!a.is_owner) {
-          act.append(
+        if (!a.is_owner && me.is_owner) {
+          const role = el("select"); role.setAttribute("aria-label", `Роль ${a.login}`); role.className = "role-select";
+          for (const [v, t] of [["admin", "Администратор"], ["senior", "Старший"], ["judge", "Судья"]]) {
+            const o = el("option", null, t); o.value = v; role.append(o);
+          }
+          role.value = a.is_senior ? "senior" : a.is_judge ? "judge" : "admin";
+          role.addEventListener("change", async () => {
+            try { await send(`/admins/${a.id}`, "PATCH", { role: role.value }); toast(`Роль «${a.login}»: ${role.selectedOptions[0].textContent.toLowerCase()}`, true); loadAdmins(); }
+            catch (e) { toast(e.message); loadAdmins(); }
+          });
+          act.append(role,
             btn("Изменить", "", () => toggleEdit(tr, a)),
-            btn(a.is_judge ? "Сделать админом" : "Сделать судьёй", "", async () => {
-              try { await send(`/admins/${a.id}`, "PATCH", { judge: !a.is_judge }); toast(a.is_judge ? "Теперь это обычный администратор" : "Теперь это судья: результаты, время, лобби и заметки", true); loadAdmins(); }
-              catch (e) { toast(e.message); }
-            }),
+
             btn(a.active ? "Отключить" : "Включить", "", async () => {
               try { await send(`/admins/${a.id}`, "PATCH", { active: !a.active }); toast(a.active ? "Администратор отключён" : "Администратор включён", true); loadAdmins(); }
               catch (e) { toast(e.message); }

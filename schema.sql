@@ -188,6 +188,8 @@ CREATE TABLE IF NOT EXISTS admins (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS admins_login_uniq ON admins (login);
 ALTER TABLE admins ADD COLUMN IF NOT EXISTS is_judge boolean NOT NULL DEFAULT false;
+-- Старший админ: всё, что у главного, кроме управления админами.
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS is_senior boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS admins_one_owner ON admins (is_owner) WHERE is_owner;
 
 CREATE TABLE IF NOT EXISTS admin_codes (
@@ -212,6 +214,14 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM admins WHERE id = p_actor AND is_owner AND active) THEN
         RAISE EXCEPTION 'Это может только главный администратор' USING ERRCODE = 'EC020';
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION _require_senior(p_actor bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM admins WHERE id = p_actor AND (is_owner OR is_senior) AND active) THEN
+        RAISE EXCEPTION 'Это может только главный или старший администратор' USING ERRCODE = 'EC020';
     END IF;
 END $$;
 
@@ -241,26 +251,27 @@ DROP FUNCTION IF EXISTS admin_list();
 
 CREATE FUNCTION admin_by_login(p_login text)
 RETURNS TABLE (id bigint, login text, pw_hash text, is_owner boolean, active boolean,
-               tg_chat_id bigint, twofa boolean, session_version int, is_judge boolean)
+               tg_chat_id bigint, twofa boolean, session_version int, is_judge boolean, is_senior boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-    SELECT a.id, a.login, a.pw_hash, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version, a.is_judge
+    SELECT a.id, a.login, a.pw_hash, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version, a.is_judge,
+           a.is_senior
     FROM admins a WHERE a.login = lower(btrim(p_login));
 $$;
 
 CREATE FUNCTION admin_by_id(p_id bigint)
 RETURNS TABLE (id bigint, login text, is_owner boolean, active boolean,
-               tg_chat_id bigint, twofa boolean, session_version int, is_judge boolean)
+               tg_chat_id bigint, twofa boolean, session_version int, is_judge boolean, is_senior boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-    SELECT a.id, a.login, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version, a.is_judge
+    SELECT a.id, a.login, a.is_owner, a.active, a.tg_chat_id, a.twofa, a.session_version, a.is_judge, a.is_senior
     FROM admins a WHERE a.id = p_id;
 $$;
 
 CREATE FUNCTION admin_list()
 RETURNS TABLE (id bigint, login text, is_owner boolean, active boolean, twofa boolean,
-               created text, is_judge boolean)
+               created text, is_judge boolean, is_senior boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT a.id, a.login, a.is_owner, a.active, a.twofa,
-           to_char(a.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'), a.is_judge
+           to_char(a.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'), a.is_judge, a.is_senior
     FROM admins a ORDER BY a.is_owner DESC, a.id;
 $$;
 
@@ -379,7 +390,7 @@ $$;
 
 REVOKE ALL ON admins, admin_codes, audit_log FROM PUBLIC;
 REVOKE ALL ON SEQUENCE admins_id_seq, audit_log_id_seq FROM PUBLIC;
-REVOKE ALL ON FUNCTION _require_owner(bigint),
+REVOKE ALL ON FUNCTION _require_owner(bigint), _require_senior(bigint),
     admin_bootstrap(text, text, boolean, boolean), admin_by_login(text), admin_by_id(bigint),
     admin_list(), admin_create(bigint, text, text),
     admin_update(bigint, bigint, text, text, boolean, boolean), admin_delete(bigint, bigint),
@@ -892,7 +903,7 @@ END $$;
 CREATE OR REPLACE FUNCTION tournament_reset(p_actor bigint) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    PERFORM _require_owner(p_actor);
+    PERFORM _require_senior(p_actor);
     PERFORM pg_advisory_xact_lock(4242);
     DELETE FROM matches;
     DELETE FROM roster_requests;
@@ -1081,3 +1092,22 @@ GRANT EXECUTE ON FUNCTION admin_set_judge(bigint, bigint, boolean), team_notes()
     waitlist_count(), waitlist_join(text, text, text, jsonb, bigint, text), waitlist_list(), waitlist_mine(bigint),
     waitlist_promote(bigint), waitlist_remove(bigint), admin_alert_queue(), admin_alert_mark(bigint, text, text)
     TO exotic_app;
+
+-- Роль админа: admin — обычный, judge — судья, senior — старший. Назначает только главный.
+CREATE OR REPLACE FUNCTION admin_set_role(p_actor bigint, p_id bigint, p_role text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    PERFORM _require_owner(p_actor);
+    IF p_role NOT IN ('admin', 'judge', 'senior') THEN
+        RAISE EXCEPTION 'Неизвестная роль' USING ERRCODE = 'EC040';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM admins WHERE id = p_id) THEN
+        RAISE EXCEPTION 'Администратор не найден' USING ERRCODE = 'EC023';
+    END IF;
+    IF EXISTS (SELECT 1 FROM admins WHERE id = p_id AND is_owner) THEN
+        RAISE EXCEPTION 'Роль главного администратора не меняется' USING ERRCODE = 'EC021';
+    END IF;
+    UPDATE admins SET is_judge = (p_role = 'judge'), is_senior = (p_role = 'senior') WHERE id = p_id;
+END $$;
+REVOKE ALL ON FUNCTION admin_set_role(bigint, bigint, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_set_role(bigint, bigint, text) TO exotic_app;

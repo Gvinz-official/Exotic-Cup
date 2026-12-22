@@ -50,6 +50,11 @@ class AdminService:
         if not actor.get("is_owner"):
             raise AuthError(403, "Это может только главный администратор")
 
+    def _require_senior(self, actor: dict) -> None:
+        """Главный или старший: журнал, список админов (только чтение), завершение турнира."""
+        if not (actor.get("is_owner") or actor.get("is_senior")):
+            raise AuthError(403, "Это может только главный или старший администратор")
+
     def _audit(self, actor: dict | str, action: str, details: str = "") -> None:
         name = actor if isinstance(actor, str) else actor["login"]
         try:
@@ -194,7 +199,7 @@ class AdminService:
     # ---------- управление админами (только главный) ----------
 
     def list_admins(self, actor: dict) -> list[dict]:
-        self._require_owner(actor)
+        self._require_senior(actor)
         return self._store(self.store.admin_list)
 
     def create_admin(self, actor: dict, login: str, password: str) -> int:
@@ -233,5 +238,5 @@ class AdminService:
         self._audit(actor, "удалил админа", f"#{admin_id}")
 
     def audit_log(self, actor: dict) -> list[dict]:
-        self._require_owner(actor)
+        self._require_senior(actor)
         return self._store(self.store.audit_list, 200)

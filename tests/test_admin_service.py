@@ -40,6 +40,9 @@ class FakeStore:
     def admin_list(self):
         return [self._row(a) for a in self.admins.values()]
 
+    def audit_list(self, limit):
+        return []
+
     def _owner(self, actor):
         a = self.admins.get(actor)
         if not (a and a["is_owner"] and a["active"]):
@@ -340,3 +343,19 @@ def test_lockout_is_per_login_and_ip_first(env):
 def test_ensure_owner_quiet_without_env(env):
     svc, _, _ = env
     assert svc.ensure_owner(None, None, False, False) is False
+
+
+def test_senior_reads_journal_and_admins_but_cannot_manage(env):
+    svc, _, _ = env
+    owner = svc.current(owner_session(svc))
+    svc.create_admin(owner, "senior", "senior-password-1")
+    _, t = svc.login("senior", "senior-password-1", ip="4.4.4.4")
+    senior = {**svc.current(t), "is_senior": True}
+    assert isinstance(svc.list_admins(senior), list)
+    assert isinstance(svc.audit_log(senior), list)
+    for call in (lambda: svc.create_admin(senior, "evil", "evil-password-1"),
+                 lambda: svc.update_admin(senior, owner["id"], password="hijack-password"),
+                 lambda: svc.delete_admin(senior, owner["id"])):
+        with pytest.raises(AuthError) as e:
+            call()
+        assert e.value.status == 403
