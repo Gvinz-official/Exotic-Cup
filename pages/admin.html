@@ -111,7 +111,7 @@
   section.frame h2 { font-size: 16px; margin-bottom: 12px; }
   section.frame + section.frame { margin-top: 16px; }
   section.frame + .grid2 { margin-top: 16px; }
-  .grid2 > section.frame + section.frame { margin-top: 0; }
+  .grid2 > section.frame + section.frame, .row2 > section.frame + section.frame { margin-top: 0; }
   form.stack { display: grid; gap: 12px; max-width: 420px; }
 
   .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
@@ -130,9 +130,9 @@
   .act { display: flex; gap: 6px; flex-wrap: wrap; }
   .judge .mgr-only { display: none !important; }
   .not-boss .boss-only { display: none !important; }
-  .chart { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding-top: 18px; }
-  .chart .bar { flex: 1; min-width: 6px; background: linear-gradient(180deg, var(--gold-hi), rgba(232,181,74,.35)); border-radius: 3px 3px 0 0; position: relative; }
-  .chart .bar span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .subs-chart { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding-top: 18px; }
+  .subs-chart .bar { flex: 1; min-width: 6px; background: linear-gradient(180deg, var(--gold-hi), rgba(232,181,74,.35)); border-radius: 3px 3px 0 0; position: relative; }
+  .subs-chart .bar span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; }
   .chart-empty { color: var(--muted); font-size: 13px; align-self: center; }
   .preview { white-space: pre-wrap; font-family: inherit; font-size: 13.5px; line-height: 1.5; background: rgba(5,12,30,.6); border: 1px solid rgba(120,180,255,.2); border-radius: 8px; padding: 12px; margin: 0; }
   .res-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(120,180,255,.14); }
@@ -437,7 +437,7 @@
       </section>
       <section class="frame">
         <h2 class="gold-text">Рост подписчиков</h2>
-        <div class="chart" id="chChart"></div>
+        <div class="subs-chart" id="chChart"></div>
         <p class="note">Бот записывает число подписчиков раз в день. Просмотры и охват постов Telegram показывает только в статистике самого канала.</p>
       </section>
     </div>
