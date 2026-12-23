@@ -55,14 +55,17 @@ def handler(route, request):
                  "technical": False, "starts": "5 декабря, 21:40", "starts_input": "2026-12-05T21:40",
                  "lobby": {"code": "325554", "referee": None, "at": "5 декабря, 21:30", "at_input": "2026-12-05T21:30"},
                  "delivery": {"time": "ok", "reminder": None, "lobby": "fail", "result": None}},
-                {"id": 2, "no": 2, "a": {"id": 12, "name": "Snow Owls"}, "b": {"id": 13, "name": "Ice Kings"}, "winner": "b", "bye": False,
+                {"id": 2, "no": 2, "a": {"id": 12, "name": "Snow Owls"}, "b": {"id": 13, "name": "Ice Kings"}, "winner": "b", "bye": False, "score": [1, 2],
                  "technical": True, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
                  "delivery": {"time": None, "reminder": None, "lobby": None, "result": "ok"}}]},
             {"title": "Финал", "matches": [{"id": 3, "no": 3, "a": None, "b": {"id": 13, "name": "Ice Kings"}, "winner": None, "bye": False,
                  "technical": False, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
                  "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]}]})
     if path == "/panel-test/api/settings":
-        return route.fulfill(json={"tg_channel": "@exotic_cup", "youtube_url": "https://youtube.com/@exotic", "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV"})
+        if request.method == "POST":
+            POSTS.append((path, json.loads(request.post_data or "null")))
+        return route.fulfill(json={"tg_channel": "@exotic_cup", "youtube_url": "https://youtube.com/@exotic",
+                                   "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV", "post_channel": "@ExoticMLBB"})
     if path == "/panel-test/api/me":
         return route.fulfill(json=STATE["me"])
     if path == "/panel-test/api/admins":
@@ -96,7 +99,7 @@ def handler(route, request):
         POSTS.append((path, json.loads(request.post_data or "null")))
         if path.endswith("/broadcast") or path.endswith("/checkin/start"):
             return route.fulfill(json={"queued": 2})
-        if "/rounds/" in path:
+        if "/rounds/" in path or path.endswith("/win"):
             return route.fulfill(json={"state": "locked", "champion": None, "rounds": [], "scheduled": 1})
         if path.endswith("/promote"):
             return route.fulfill(json={"ok": True, "place": 3})
@@ -244,6 +247,17 @@ with sync_playwright() as pw:
     pg.click('[data-tab="bracket"]')
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "7b-admin-bracket.png", full_page=True)
+    assert "2" in pg.inner_text(".mscore >> nth=1"), "score shown"
+    pg.click('.win-btn:text-is("Победа") >> nth=1')
+    pg.wait_for_timeout(300)
+    assert pg.is_checked("#mdPub") and "@ExoticMLBB" in pg.inner_text("#mdFields")
+    pg.fill("#mdWs", "2"); pg.fill("#mdLs", "1")
+    pg.screenshot(path=OUT / "7f-win-dialog.png")
+    pg.click("#mdOk")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/matches/1/win", {"team_id": 11, "score_a": 1, "score_b": 2, "publish": True}), POSTS[-1]
+    pg.click('[data-tab="bracket"]')
+    pg.wait_for_timeout(300)
     pg.click('.round-time')
     pg.wait_for_timeout(200)
     pg.fill("#mdRStart", "2026-12-26T19:00")

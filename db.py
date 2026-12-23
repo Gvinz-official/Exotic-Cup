@@ -11,7 +11,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 
 log = logging.getLogger("exotic.db")
 
-_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404, "EC006": 409, "EC007": 409, "EC008": 409,
+_CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404, "EC006": 409, "EC007": 409, "EC008": 409, "EC038": 422,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
           "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422}
@@ -305,3 +305,11 @@ def admin_alert_queue() -> list[dict]:
 
 def admin_alert_mark(match_id: int, kind: str, fp: str) -> None:
     _call("SELECT admin_alert_mark(%s, %s, %s)", (match_id, kind, fp))
+
+
+def match_score(match_id: int, score_a: int, score_b: int) -> None:
+    _call("SELECT match_score(%s, %s, %s)", (match_id, score_a, score_b))
+
+
+def match_post_set(match_id: int, ref: str) -> None:
+    _call("SELECT match_post_set(%s, %s)", (match_id, ref))

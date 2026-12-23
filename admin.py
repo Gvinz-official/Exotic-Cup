@@ -13,6 +13,7 @@ from bracket import shape_bracket
 from roster import clashes, duplicate_ids, roster_changes, validate_roster
 import captain
 from backup import archive_csv
+from announce import parse_post_ref, post_ref, result_post
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
 from admin_service import CODE_TTL, SESSION_TTL, AdminService, AuthError
@@ -99,10 +100,14 @@ class LockIn(BaseModel):
 class WinIn(BaseModel):
     team_id: int = Field(ge=1, le=2**62)
     technical: bool = False
+    score_a: int | None = Field(default=None, ge=0, le=9)
+    score_b: int | None = Field(default=None, ge=0, le=9)
+    publish: bool = False
 
 
 class SettingsIn(BaseModel):
     tg_channel: str = Field(default="", max_length=200)
+    post_channel: str = Field(default="", max_length=200)
     youtube_url: str = Field(default="", max_length=200)
     youtube_sponsor: str = Field(default="", max_length=200)
 
@@ -128,7 +133,9 @@ def _csv_safe(v) -> str:
 
 def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secure: bool,
                   on_change=lambda: None, channel_problem=lambda channel: None,
-                  tell_captain=lambda tg_id, text: None) -> APIRouter:
+                  tell_captain=lambda tg_id, text: None,
+                  channel_post=lambda channel, text: None, channel_delete=lambda chat, message_id: None,
+                  post_problem=lambda channel: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -556,20 +563,56 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             return f"{names}: победила {win}"
         return names
 
+    def _publish(match_id: int, channel: str, text: str) -> None:
+        message_id = channel_post(channel, text)
+        if message_id:
+            db.match_post_set(match_id, post_ref(channel, message_id))
+        else:
+            db.audit_add("бот", "пост не опубликован", f"матч id {match_id}: проверьте права бота в {channel}")
+
+    def _unpublish(ref: str | None) -> None:
+        where = parse_post_ref(ref)
+        if where:
+            channel_delete(*where)
+
     @r.post(base + "/api/matches/{match_id}/win")
-    def match_win(data: WinIn, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+    def match_win(data: WinIn, bg: BackgroundTasks, match_id: int = Path(ge=1, le=2**62),
+                  admin: dict = Depends(me)):
+        has_score = data.score_a is not None and data.score_b is not None
+        if (data.score_a is None) != (data.score_b is None):
+            raise HTTPException(422, "Укажите счёт обеих команд")
+        channel = db.get_settings()["post_channel"] if data.publish else ""
+        if data.publish and not channel:
+            raise HTTPException(422, "Канал для результатов не задан: Настройки → «Канал для результатов»")
+        if data.publish and not has_score:
+            raise HTTPException(422, "Для поста в канале укажите счёт")
+        row = next((x for x in db.bracket_rows() if x["id"] == match_id), None)
+        if has_score and row is not None:
+            win_a = data.team_id == row["team_a"]
+            if (win_a and data.score_a <= data.score_b) or (not win_a and data.score_b <= data.score_a):
+                raise HTTPException(422, "У победителя счёт должен быть больше")
         db.match_win(match_id, data.team_id, data.technical)
-        db.audit_add(admin["login"], "тех. победа" if data.technical else "результат матча",
-                     _match_label(match_id, data.team_id))
+        if has_score:
+            db.match_score(match_id, data.score_a, data.score_b)
+        label = _match_label(match_id, data.team_id)
+        score = f" ({data.score_a}:{data.score_b})" if has_score else ""
+        db.audit_add(admin["login"], "тех. победа" if data.technical else "результат матча", label + score)
         on_change()
+        if channel and row is not None:
+            winner = row["team_a_name"] if data.team_id == row["team_a"] else row["team_b_name"]
+            bg.add_task(_publish, match_id, channel,
+                        result_post(row["team_a_name"], row["team_b_name"], data.score_a, data.score_b, winner))
         return shape_bracket(db.bracket_rows(), "locked")
 
     @r.post(base + "/api/matches/{match_id}/undo")
-    def match_undo(match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+    def match_undo(bg: BackgroundTasks, match_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
         label = _match_label(match_id)
+        ref = next((x.get("post_ref") for x in db.bracket_rows() if x["id"] == match_id), None)
         db.match_undo(match_id)
-        db.audit_add(admin["login"], "отменил результат", label)
+        db.audit_add(admin["login"], "отменил результат", label + (" и удалил пост в канале" if ref else ""))
         on_change()
+        if ref:
+            bg.add_task(_unpublish, ref)
         return shape_bracket(db.bracket_rows(), "locked")
 
     # ---------- каналы, расписание, лобби ----------
@@ -585,15 +628,26 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             sponsor = normalize_youtube(data.youtube_sponsor)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
-        if channel and channel != db.get_settings()["tg_channel"]:
+        try:
+            post_ch = normalize_channel(data.post_channel)
+        except ValueError as exc:
+            raise HTTPException(422, f"Канал для результатов: {exc}")
+        current = db.get_settings()
+        if channel and channel != current["tg_channel"]:
             problem = channel_problem(channel)
             if problem:
                 raise HTTPException(422, problem)
+        if post_ch and post_ch != current["post_channel"]:
+            problem = post_problem(post_ch)
+            if problem:
+                raise HTTPException(422, problem)
+        db.set_setting("post_channel", post_ch)
         db.set_setting("tg_channel", channel)
         db.set_setting("youtube_url", youtube)
         db.set_setting("youtube_sponsor", sponsor)
         db.audit_add(admin["login"], "условия регистрации",
-                     f"Telegram: {channel or '—'}; YouTube: {youtube or '—'}; спонсор: {sponsor or '—'}")
+                     f"Telegram: {channel or '—'}; YouTube: {youtube or '—'}; спонсор: {sponsor or '—'}; "
+                     f"посты: {post_ch or '—'}")
         on_change()
         return db.get_settings()
 

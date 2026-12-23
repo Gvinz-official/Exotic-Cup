@@ -400,7 +400,10 @@ if ADMIN_PATH:
     app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE,
                                            clear_public_caches,
                                            lambda ch: notify.bot_channel_problem(BOT_TOKEN, ch),
-                                           lambda tg_id, text, markup=None: notify.send_text(BOT_TOKEN, tg_id, text, markup)))
+                                           lambda tg_id, text, markup=None: notify.send_text(BOT_TOKEN, tg_id, text, markup),
+                                           lambda ch, text: notify.post_message(BOT_TOKEN, ch, text),
+                                           lambda chat, mid: notify.delete_message(BOT_TOKEN, chat, mid),
+                                           lambda ch: notify.bot_post_problem(BOT_TOKEN, ch)))
 
 
 @app.post("/tg/webhook")

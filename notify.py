@@ -98,6 +98,38 @@ def bot_channel_problem(bot_token: str, channel: str) -> str | None:
     return None
 
 
+def post_message(bot_token: str, chat_id, text: str) -> int | None:
+    """Пост в канал; вернёт номер сообщения, чтобы его можно было удалить."""
+    res = _api(bot_token, "sendMessage", {"chat_id": chat_id, "text": text, "disable_web_page_preview": True})
+    if not res.get("ok"):
+        log.warning("Не удалось опубликовать в %s: %s", chat_id, res.get("description"))
+        return None
+    return res["result"]["message_id"]
+
+
+def delete_message(bot_token: str, chat_id, message_id: int) -> bool:
+    res = _api(bot_token, "deleteMessage", {"chat_id": chat_id, "message_id": message_id})
+    if not res.get("ok"):
+        log.warning("Не удалось удалить пост %s в %s: %s", message_id, chat_id, res.get("description"))
+    return bool(res.get("ok"))
+
+
+def bot_post_problem(bot_token: str, channel: str) -> str | None:
+    """None, если бот может публиковать в канале; иначе понятная причина."""
+    me = _api(bot_token, "getMe", {})
+    if not me.get("ok"):
+        return "Не удалось связаться с ботом, попробуйте позже"
+    res = _api(bot_token, "getChatMember", {"chat_id": channel, "user_id": me["result"]["id"]})
+    if not res.get("ok"):
+        return f"Канал {channel} не найден или бот в нём не состоит"
+    member = res["result"]
+    if member.get("status") == "creator":
+        return None
+    if member.get("status") != "administrator" or member.get("can_post_messages") is False:
+        return f"Сделайте бота администратором канала {channel} с правом публиковать сообщения"
+    return None
+
+
 def send_photo(bot_token: str, chat_id, file_id: str, caption: str) -> bool:
     """Пересылка скрина по file_id: Telegram не скачивает файл заново."""
     res = _api(bot_token, "sendPhoto", {"chat_id": chat_id, "photo": file_id, "caption": caption[:1000]})

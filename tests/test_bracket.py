@@ -66,3 +66,19 @@ def test_shape_includes_schedule_tp_and_hides_lobby_from_public():
     pub = shape_bracket(rows, "locked", public=True)["rounds"][0]["matches"][0]
     assert pub["starts"] == "5 декабря, 21:40" and pub["technical"] is True
     assert "lobby" not in pub and "delivery" not in pub
+
+
+def test_score_is_shown_when_set():
+    from bracket import shape_bracket
+    rows = [{"id": 1, "round": 1, "slot": 0, "team_a": 1, "team_a_name": "A", "team_b": 2, "team_b_name": "B",
+             "winner": 2, "technical": False, "starts_at": None, "score_a": 1, "score_b": 2},
+            {"id": 2, "round": 1, "slot": 1, "team_a": 3, "team_a_name": "C", "team_b": 4, "team_b_name": "D",
+             "winner": None, "technical": False, "starts_at": None, "score_a": None, "score_b": None},
+            {"id": 3, "round": 2, "slot": 0, "team_a": 2, "team_a_name": "B", "team_b": None, "team_b_name": None,
+             "winner": None, "technical": False, "starts_at": None}]
+    for public in (True, False):
+        b = shape_bracket(rows, "locked", public=public)
+        assert b["rounds"][0]["matches"][0]["score"] == [1, 2]
+        assert b["rounds"][0]["matches"][1]["score"] is None
+        assert b["rounds"][1]["matches"][0]["score"] is None
+    assert shape_bracket(rows, "locked")["rounds"][0]["matches"][0]["posted"] is False

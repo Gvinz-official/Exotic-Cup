@@ -187,6 +187,7 @@
   .my-card small { color: var(--muted); font-size: 12.5px; display: block; margin-top: 4px; }
   .my-card.checkin { border-color: rgba(232,181,74,.6); }
   .my-card.ok { border-color: rgba(110,231,168,.55); }
+  .side .score { margin-left: auto; font-weight: 800; color: var(--gold-hi); padding-left: 8px; }
   .note { color: var(--muted); font-size: 13px; margin-top: 12px; text-align: left; white-space: pre-line; }
   .my-actions { display: grid; gap: 8px; margin-top: 14px; }
   #swapForm textarea { resize: vertical; min-height: 84px; }
@@ -781,6 +782,11 @@
               if (t.name === mine) { row.classList.add("me"); const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = "вы"; row.append(name, tag); card.appendChild(row); continue; }
             }
             row.appendChild(name); card.appendChild(row);
+          }
+          if (m.score) {
+            card.querySelectorAll(".side").forEach((row, i) => {
+              const sc = document.createElement("span"); sc.className = "score"; sc.textContent = String(m.score[i]); row.appendChild(sc);
+            });
           }
           if (m.technical && m.winner) {
             const w = card.querySelector(".side.win"); const tp = document.createElement("span");

@@ -33,6 +33,7 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
                  "bye": no == 1 and (r["team_a"] is None) != (r["team_b"] is None),
                  "no": numbers[r["id"]],
                  "technical": bool(r.get("technical")),
+                 "score": [r["score_a"], r["score_b"]] if r.get("score_a") is not None and r.get("score_b") is not None else None,
                  "starts": fmt_time(r["starts_at"]) if r.get("starts_at") else None}
             if not public:
                 m["id"] = r["id"]
@@ -41,6 +42,7 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
                               "at": fmt_time(r["lobby_at"]) if r.get("lobby_at") else None,
                               "at_input": to_local_input(r.get("lobby_at"))}
                 m["delivery"] = {k: r.get(f"{k}_sent") for k in ("time", "reminder", "lobby", "result")}
+                m["posted"] = bool(r.get("post_ref"))
             matches.append(m)
         rounds.append({"title": round_title(no, total), "matches": matches})
     final = rows[-1] if rows[-1]["round"] == total else next(r for r in rows if r["round"] == total)

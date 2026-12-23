@@ -543,6 +543,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 $$;
 
 DROP FUNCTION IF EXISTS match_win(bigint, bigint);
+-- Счёт матча (у победителя больше) и ссылка на пост с результатом в канале «чат:сообщение».
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS score_a smallint;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS score_b smallint;
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS post_ref text;
+
 CREATE OR REPLACE FUNCTION match_win(p_match bigint, p_team bigint, p_technical boolean DEFAULT false)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -588,7 +593,7 @@ BEGIN
     IF FOUND AND (nxt.starts_at IS NOT NULL OR nxt.lobby_code IS NOT NULL) THEN
         RAISE EXCEPTION 'Следующему матчу уже назначены время или лобби — сначала снимите их' USING ERRCODE = 'EC034';
     END IF;
-    UPDATE matches SET winner = NULL, technical = false,
+    UPDATE matches SET winner = NULL, technical = false, score_a = NULL, score_b = NULL, post_ref = NULL,
                        result_sent = CASE WHEN result_sent IN ('ok', 'undo') THEN 'undo' ELSE NULL END
     WHERE id = p_match;
     PERFORM _feed_next(m.round, m.slot, NULL);
@@ -628,18 +633,19 @@ ON CONFLICT (key) DO NOTHING;
 -- Набор колонок изменился, поэтому функцию пересоздаём (права выдаются ниже заново).
 DROP FUNCTION IF EXISTS get_settings();
 CREATE FUNCTION get_settings() RETURNS TABLE (tg_channel text, youtube_url text, youtube_sponsor text,
-                                              checkin_open text)
+                                              checkin_open text, post_channel text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT COALESCE((SELECT value FROM settings WHERE key = 'tg_channel'), ''),
            COALESCE((SELECT value FROM settings WHERE key = 'youtube_url'), ''),
            COALESCE((SELECT value FROM settings WHERE key = 'youtube_sponsor'), ''),
-           COALESCE((SELECT value FROM settings WHERE key = 'checkin_open'), '0');
+           COALESCE((SELECT value FROM settings WHERE key = 'checkin_open'), '0'),
+           COALESCE((SELECT value FROM settings WHERE key = 'post_channel'), '');
 $$;
 
 CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor') THEN
+    IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor', 'post_channel') THEN
         RAISE EXCEPTION 'Неизвестная настройка' USING ERRCODE = 'EC040';
     END IF;
     INSERT INTO settings (key, value) VALUES (p_key, left(COALESCE(p_value, ''), 200))
@@ -764,15 +770,18 @@ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 $$;
 
 -- Полная сетка для админки и страниц: расписание, ТП, статусы доставки.
-CREATE OR REPLACE FUNCTION bracket_full()
+-- Набор колонок дополнен счётом и постом — функция пересоздаётся (права выдаются ниже).
+DROP FUNCTION IF EXISTS bracket_full();
+CREATE FUNCTION bracket_full()
 RETURNS TABLE (id bigint, round int, slot int, team_a bigint, team_a_name text,
                team_b bigint, team_b_name text, winner bigint, technical boolean,
                starts_at timestamptz, lobby_code text, referee text, lobby_at timestamptz,
-               time_sent text, reminder_sent text, lobby_sent text, result_sent text)
+               time_sent text, reminder_sent text, lobby_sent text, result_sent text,
+               score_a smallint, score_b smallint, post_ref text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT m.id, m.round, m.slot, m.team_a, a.team_name, m.team_b, b.team_name, m.winner,
            m.technical, m.starts_at, m.lobby_code, m.referee, m.lobby_at,
-           m.time_sent, m.reminder_sent, m.lobby_sent, m.result_sent
+           m.time_sent, m.reminder_sent, m.lobby_sent, m.result_sent, m.score_a, m.score_b, m.post_ref
     FROM matches m
     LEFT JOIN teams a ON a.id = m.team_a
     LEFT JOIN teams b ON b.id = m.team_b
@@ -1111,3 +1120,29 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION admin_set_role(bigint, bigint, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION admin_set_role(bigint, bigint, text) TO exotic_app;
+
+-- =====================================================================
+-- Счёт матча и пост с результатом в канале. EC038 неверный счёт.
+-- =====================================================================
+CREATE OR REPLACE FUNCTION match_score(p_match bigint, p_a int, p_b int) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE m matches;
+BEGIN
+    SELECT * INTO m FROM matches WHERE id = p_match;
+    IF NOT FOUND OR m.winner IS NULL THEN
+        RAISE EXCEPTION 'Сначала отметьте победителя' USING ERRCODE = 'EC033';
+    END IF;
+    IF p_a NOT BETWEEN 0 AND 9 OR p_b NOT BETWEEN 0 AND 9
+       OR (m.winner = m.team_a AND p_a <= p_b) OR (m.winner = m.team_b AND p_b <= p_a) THEN
+        RAISE EXCEPTION 'Счёт должен быть от 0 до 9, и у победителя больше' USING ERRCODE = 'EC038';
+    END IF;
+    UPDATE matches SET score_a = p_a, score_b = p_b WHERE id = p_match;
+END $$;
+
+CREATE OR REPLACE FUNCTION match_post_set(p_match bigint, p_ref text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE matches SET post_ref = NULLIF(left(p_ref, 120), '') WHERE id = p_match;
+$$;
+
+REVOKE ALL ON FUNCTION match_score(bigint, int, int), match_post_set(bigint, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION match_score(bigint, int, int), match_post_set(bigint, text) TO exotic_app;
