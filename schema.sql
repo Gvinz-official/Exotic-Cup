@@ -660,19 +660,20 @@ ON CONFLICT (key) DO NOTHING;
 -- Набор колонок изменился, поэтому функцию пересоздаём (права выдаются ниже заново).
 DROP FUNCTION IF EXISTS get_settings();
 CREATE FUNCTION get_settings() RETURNS TABLE (tg_channel text, youtube_url text, youtube_sponsor text,
-                                              checkin_open text, post_channel text)
+                                              checkin_open text, post_channel text, streamer_mode text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT COALESCE((SELECT value FROM settings WHERE key = 'tg_channel'), ''),
            COALESCE((SELECT value FROM settings WHERE key = 'youtube_url'), ''),
            COALESCE((SELECT value FROM settings WHERE key = 'youtube_sponsor'), ''),
            COALESCE((SELECT value FROM settings WHERE key = 'checkin_open'), '0'),
-           COALESCE((SELECT value FROM settings WHERE key = 'post_channel'), '');
+           COALESCE((SELECT value FROM settings WHERE key = 'post_channel'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'streamer_mode'), '0');
 $$;
 
 CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor', 'post_channel') THEN
+    IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor', 'post_channel', 'streamer_mode') THEN
         RAISE EXCEPTION 'Неизвестная настройка' USING ERRCODE = 'EC040';
     END IF;
     INSERT INTO settings (key, value) VALUES (p_key, left(COALESCE(p_value, ''), 200))

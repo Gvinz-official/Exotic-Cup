@@ -129,6 +129,10 @@
   .roster span { color: var(--muted); display: inline-block; min-width: 58px; }
   .act { display: flex; gap: 6px; flex-wrap: wrap; }
   .judge .mgr-only { display: none !important; }
+  .streamer .sens { filter: blur(6px); user-select: none; pointer-events: none; }
+  .stream-badge[hidden] { display: none; }
+  .stream-badge { position: fixed; top: 12px; right: 16px; z-index: 50; padding: 6px 10px; border-radius: 8px; font-size: 12.5px;
+                  font-weight: 700; background: rgba(60,10,16,.92); border: 1px solid rgba(255,110,110,.6); color: #FFC2C2; }
   .not-boss .boss-only { display: none !important; }
   .subs-chart { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding-top: 18px; }
   .subs-chart .bar { flex: 1; min-width: 6px; background: linear-gradient(180deg, var(--gold-hi), rgba(232,181,74,.35)); border-radius: 3px 3px 0 0; position: relative; }
@@ -230,6 +234,7 @@
   <header class="banner">
     <img class="hero" src="/static/hero.webp" alt="">
     <div class="chip"><span class="crown-ic" aria-hidden="true"></span><div><b id="who">—</b><small id="whoRole">в сети</small></div></div>
+    <span class="stream-badge" id="streamBadge" hidden>🎥 Режим стримера: личные данные скрыты</span>
     <h1 class="gold-text">Панель администратора</h1>
     <p>Регистрация, сетка и команда организаторов турнира</p>
   </header>
@@ -348,6 +353,11 @@
         <p class="note" style="margin:-4px 0 0">YouTube не даёт проверить подписку: капитан открывает канал и нажимает «Я подписался».</p>
         <button class="btn" type="submit">Сохранить условия</button>
       </form>
+    </section>
+    <section class="frame">
+      <h2 class="gold-text">Режим стримера</h2>
+      <p class="note" style="margin:0 0 14px">Для показа панели на стриме. У всех админов, включая судей, размываются контакты и Telegram капитанов, игровые ID и серверы, коды лобби и судьи, заметки, запросы замены и детали журнала. Названия команд, ники, счёт и сетка остаются видны.</p>
+      <button class="btn" type="button" id="streamToggle">Включить режим стримера</button>
     </section>
     <section class="frame danger-zone owner-only hidden">
       <h2 class="gold-text">Завершить турнир</h2>
@@ -549,6 +559,7 @@
     if (name === "admins") loadAdmins();
     if (name === "audit") loadAudit();
     if (name === "channel") loadChannel();
+    api("/me").then((m) => applyStreamer(!!m.streamer)).catch(() => {});
   }
   document.querySelectorAll(".tab[data-tab]").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
   document.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.go)));
@@ -559,12 +570,13 @@
     $("whoRole").textContent = me.is_owner ? "главный администратор" : me.is_senior ? "старший администратор"
       : me.is_judge ? "судья" : "администратор";
     document.body.classList.toggle("judge", !!me.is_judge);
+    applyStreamer(!!me.streamer);
     document.body.classList.toggle("not-boss", !me.is_owner);
     const top = me.is_owner || me.is_senior;
     document.querySelectorAll('[data-tab="admins"],[data-tab="audit"],.owner-only').forEach((b) => b.classList.toggle("hidden", !top));
     $("tfaOff").classList.toggle("hidden", me.twofa);
     $("tfaOn").classList.toggle("hidden", !me.twofa);
-    $("tfaOnText").textContent = `Включён. Коды приходят в чат ${me.tg_chat_id}.`;
+    $("tfaOnText").replaceChildren(document.createTextNode("Включён. Коды приходят в чат "), el("span", "sens", String(me.tg_chat_id)), document.createTextNode("."));
   }
   async function loadMe() { me = await api("/me"); renderProfile(); }
 
@@ -602,14 +614,16 @@
       const tr = el("tr");
       tr.appendChild(el("td", "n", t.place));
       const info = el("td");
-      info.append(el("div", "name", t.team_name), el("small", null, `Капитан: ${t.captain}`), el("small", null, `Связь: ${t.contact}`), el("small", null, t.created));
-      if (t.note) info.append(el("div", "tnote", t.note));
+      info.append(el("div", "name", t.team_name), el("small", null, `Капитан: ${t.captain}`), el("small", "sens", `Связь: ${t.contact}`), el("small", null, t.created));
+      if (t.note) info.append(el("div", "tnote sens", t.note));
       tr.appendChild(info);
       const roster = el("td"), box = el("div", "roster");
-      (t.players?.main || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, LANES[i] || ""), document.createTextNode(fmt(p))); box.appendChild(d); });
-      (t.players?.subs || []).forEach((p, i) => { const d = el("div"); d.append(el("span", null, `Запас ${i + 1}`), document.createTextNode(fmt(p))); box.appendChild(d); });
+      const pline = (label, p) => { const d = el("div"); d.append(el("span", null, label), document.createTextNode(p.nick + " "),
+        el("i", "sens", `· ${p.game_id}${p.server ? ` (${p.server})` : ""}`)); box.appendChild(d); };
+      (t.players?.main || []).forEach((p, i) => pline(LANES[i] || "", p));
+      (t.players?.subs || []).forEach((p, i) => pline(`Запас ${i + 1}`, p));
       roster.appendChild(box); tr.appendChild(roster);
-      const tg = el("td"); tg.append(el("div", null, t.tg_username ? "@" + t.tg_username : "—"), el("small", null, String(t.tg_id)));
+      const tg = el("td"); tg.append(el("div", "sens", t.tg_username ? "@" + t.tg_username : "—"), el("small", "sens", String(t.tg_id)));
       if (checkinOpen || t.checked_in) tg.append(el("div", "chk" + (t.checked_in ? "" : " no"), t.checked_in ? `✓ на месте с ${t.checked_in}` : "не отметились"));
       tr.appendChild(tg);
       const act = el("td", "act");
@@ -628,7 +642,7 @@
     $("reqBox").classList.toggle("hidden", !list.length);
     $("reqList").replaceChildren(...list.map((q) => {
       const box = el("div", "req");
-      const note = el("div", null, q.note); note.style.whiteSpace = "pre-line";
+      const note = el("div", "sens", q.note); note.style.whiteSpace = "pre-line";
       box.append(el("b", null, q.team_name), note, el("small", null, `Запрос от ${q.created}`));
       const row = el("div", "act mgr-only");
       const team = teams.find((t) => t.id === q.team_id);
@@ -643,15 +657,15 @@
   }
   function renderDuplicates(list) {
     $("dupBox").classList.toggle("hidden", !list.length);
-    $("dupList").replaceChildren(...list.map((d) => el("li", null,
-      `ID ${d.game_id}: ` + d.entries.map((e) => `${e.nick} в «${e.team_name}»`).join(", "))));
+    $("dupList").replaceChildren(...list.map((d) => { const li = el("li"); li.append(el("span", "sens", `ID ${d.game_id}: `), document.createTextNode(
+      d.entries.map((e) => `${e.nick} в «${e.team_name}»`).join(", "))); return li; }));
   }
   function renderWaitlist(list) {
     $("waitBox").classList.toggle("hidden", !list.length);
     $("waitList").replaceChildren(...list.map((w) => {
       const box = el("div", "req");
       const main = (w.players?.main || []).map((p) => p.nick).join(", ");
-      box.append(el("b", null, `${w.pos}. ${w.team_name}`), el("small", null, `Капитан: ${w.captain}, ${w.contact} · заявка ${w.created}`),
+      box.append(el("b", null, `${w.pos}. ${w.team_name}`), el("small", "sens", `Капитан: ${w.captain}, ${w.contact} · заявка ${w.created}`),
                  el("div", null, main ? `Состав: ${main}` : ""));
       const row = el("div", "act mgr-only");
       row.append(btn("В турнир", null, () => ask("Перевести в турнир?", `«${w.team_name}» займёт свободное место, капитан получит сообщение.`, "Перевести", async () => {
@@ -789,6 +803,7 @@
     $("bHint").textContent = { none: "Сначала закройте регистрацию на главной, затем соберите сетку: пары и пропуски распределятся случайно.",
       draft: "Это черновик: перемешивайте сколько нужно. После закрепления порядок пар изменить будет нельзя.",
       locked: "Отмечайте победителей: команда сразу переходит в следующий матч. Ошибку можно отменить, пока следующий матч не сыгран." }[b.state];
+    if (b.preview) $("bHint").textContent += ` Ниже — примерная сетка на ${b.teams} команд(ы): пары появятся после сборки.`;
     $("bChamp").classList.toggle("hidden", !b.champion);
     const pd = b.podium || {};
     $("bChampName").textContent = b.champion ? [`🥇 ${pd.first || b.champion}`, pd.second && `🥈 ${pd.second}`, pd.third && `🥉 ${pd.third}`].filter(Boolean).join("   ") : "";
@@ -830,7 +845,7 @@
           const f = el("div", "mfoot"), info = el("div", "info");
           info.append(el("span", null, m.starts ? `🕒 ${m.starts}` : "🕒 время не назначено"));
           if (m.starts) info.append(deliv("время", m.delivery.time), deliv("напоминание", m.delivery.reminder));
-          if (m.lobby.code) info.append(el("span", null, `🔑 ${m.lobby.code}${m.lobby.at ? " в " + m.lobby.at : ""}`), deliv("лобби", m.delivery.lobby));
+          if (m.lobby.code) info.append(el("span", "sens", `🔑 ${m.lobby.code}${m.lobby.at ? " в " + m.lobby.at : ""}`), deliv("лобби", m.delivery.lobby));
           if (m.winner) info.append(deliv("итог", m.delivery.result));
           f.append(info);
           if (!m.winner) f.append(btn("Время", "", () => scheduleDialog(m)), btn("Лобби", "", () => lobbyDialog(m)),
@@ -925,6 +940,17 @@
     await new Promise((resolve, reject) => ask("Опубликовать в канале?", text.length > 160 ? text.slice(0, 160) + "…" : text, "Опубликовать", async () => {
       try { await send("/channel/announce", "POST", { text }); $("annText").value = ""; toast("Объявление опубликовано", true); resolve(); } catch (e) { reject(e); }
     }));
+  });
+  function applyStreamer(on) {
+    document.body.classList.toggle("streamer", on);
+    $("streamBadge").hidden = !on;
+    $("streamToggle").textContent = on ? "Выключить режим стримера" : "Включить режим стримера";
+    $("streamToggle").dataset.on = on ? "1" : "";
+  }
+  $("streamToggle").addEventListener("click", async () => {
+    try { const j = await send("/streamer", "POST", { on: !$("streamToggle").dataset.on }); applyStreamer(j.streamer);
+          toast(j.streamer ? "Режим стримера включён у всех админов" : "Режим стримера выключен", true); }
+    catch (e) { toast(e.message); }
   });
   async function loadSettings() {
     try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; $("sSp").value = j.youtube_sponsor || ""; }
@@ -1132,7 +1158,7 @@
       const { entries } = await api("/audit");
       const body = $("auditRows"); body.replaceChildren();
       if (!entries.length) { const tr = el("tr"), td = el("td", "empty", "Записей пока нет"); td.colSpan = 4; tr.append(td); body.append(tr); }
-      for (const r of entries) { const tr = el("tr"); tr.append(el("td", null, r.at), el("td", null, r.actor), el("td", null, r.action), el("td", null, r.details)); body.append(tr); }
+      for (const r of entries) { const tr = el("tr"); tr.append(el("td", null, r.at), el("td", null, r.actor), el("td", null, r.action), el("td", "sens", r.details)); body.append(tr); }
     } catch (e) { toast(e.message); }
   }
 

@@ -710,8 +710,8 @@
     state = j;
     if (!j.my_team && !j.my_waitlist && (j.open || j.waitlist)) renderSteps(j.requirements);
     const locked = j.bracket_state === "locked";
-    $("bracketBtn").disabled = !locked;
-    $("bracketBtnText").textContent = locked ? "Сетка турнира" : "Сетка появится после жеребьёвки";
+    $("bracketBtn").disabled = false;
+    $("bracketBtnText").textContent = locked ? "Сетка турнира" : "Примерная сетка турнира";
     if (j.my_team) return showMine(j.my_team);
     if (j.my_waitlist) {
       $("waitCard").classList.remove("hidden");
@@ -772,7 +772,8 @@
       $("championName").textContent = b.champion || "";
       const pd = b.podium || {};
       $("podium").textContent = [pd.second && `🥈 ${pd.second}`, pd.third && `🥉 ${pd.third}`].filter(Boolean).join("   ");
-      $("bracketSub").textContent = b.champion ? "Турнир завершён" : "Матчи на вылет: победитель проходит дальше";
+      $("bracketSub").textContent = b.preview ? `Примерная сетка на ${b.teams} команд: пары появятся после жеребьёвки`
+        : b.champion ? "Турнир завершён" : "Матчи на вылет: победитель проходит дальше";
       const mine = state.my_team?.team_name;
       for (const rd of b.rounds) {
         const col = document.createElement("div"); col.className = "round";

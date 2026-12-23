@@ -117,3 +117,22 @@ def test_podium_partial_and_without_third_match():
 def test_round_title_for_third_place():
     from bracket import round_title
     assert round_title(2, 2, 1) == "Матч за 3-е место" and round_title(2, 2, 0) == "Финал" and round_title(2, 2) == "Финал"
+
+
+def test_preview_bracket_for_18_teams():
+    from bracket import preview_bracket
+    p = preview_bracket(18)
+    assert p["preview"] is True and p["teams"] == 18 and p["champion"] is None
+    assert [r["title"] for r in p["rounds"]] == ["1/16 финала", "1/8 финала", "1/4 финала", "Полуфинал", "Финал",
+                                                "Матч за 3-е место"]
+    assert [len(r["matches"]) for r in p["rounds"]] == [16, 8, 4, 2, 1, 1]
+    m = p["rounds"][0]["matches"][0]
+    assert m["a"] is None and m["b"] is None and m["winner"] is None and m["no"] == 1
+    assert p["rounds"][-1]["matches"][0]["no"] == 32
+
+
+def test_preview_bracket_small():
+    from bracket import preview_bracket
+    assert [r["title"] for r in preview_bracket(0)["rounds"]] == ["Финал"]
+    assert [r["title"] for r in preview_bracket(3)["rounds"]] == ["Полуфинал", "Финал"]
+    assert preview_bracket(4)["rounds"][-1]["title"] == "Матч за 3-е место"

@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import db
-from bracket import round_title, shape_bracket
+from bracket import preview_bracket, round_title, shape_bracket
 from roster import clashes, duplicate_ids, roster_changes, validate_roster
 import captain
 from backup import archive_csv
@@ -63,6 +63,10 @@ class AdminPatchIn(BaseModel):
 
 class LimitIn(BaseModel):
     max_teams: int = Field(ge=1, le=1000)
+
+
+class StreamerIn(BaseModel):
+    on: bool
 
 
 class ChannelIn(BaseModel):
@@ -242,7 +246,8 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     @r.get(base + "/api/me")
     def profile(admin: dict = Depends(me)):
         return {**{k: admin[k] for k in ("id", "login", "is_owner", "twofa", "tg_chat_id")},
-                "is_judge": bool(admin.get("is_judge")), "is_senior": bool(admin.get("is_senior"))}
+                "is_judge": bool(admin.get("is_judge")), "is_senior": bool(admin.get("is_senior")),
+                "streamer": db.get_settings().get("streamer_mode") == "1"}
 
     @r.post(base + "/api/me/password")
     def change_password(data: PasswordIn, admin: dict = Depends(me)):
@@ -543,7 +548,10 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.get(base + "/api/bracket")
     def bracket_view(admin: dict = Depends(me)):
-        return shape_bracket(db.bracket_rows(), db.info()["bracket_state"])
+        rows, info = db.bracket_rows(), db.info()
+        if not rows:
+            return preview_bracket(info["taken"])
+        return shape_bracket(rows, info["bracket_state"])
 
     @r.post(base + "/api/bracket/build")
     def bracket_build(admin: dict = Depends(manager)):
@@ -622,6 +630,12 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         if ref:
             bg.add_task(_unpublish, ref)
         return shape_bracket(db.bracket_rows(), "locked")
+
+    @r.post(base + "/api/streamer")
+    def streamer(data: StreamerIn, admin: dict = Depends(manager)):
+        db.set_setting("streamer_mode", "1" if data.on else "0")
+        db.audit_add(admin["login"], "режим стримера", "включён" if data.on else "выключен")
+        return {"streamer": data.on}
 
     # ---------- канал результатов ----------
 

@@ -48,6 +48,11 @@ def handler(route, request):
                                    "recent": [{"place": 13, "team_name": "<img src=x onerror=alert(9)>", "captain": "Cap", "created": "04.12.2026 19:42"},
                                               {"place": 12, "team_name": "Frost Wolves", "captain": "Ravil", "created": "04.12.2026 19:37"}],
                                    "champion": None, "round": "Полуфинал"})
+    if path == "/panel-test/api/bracket" and STATE.get("preview"):
+        return route.fulfill(json={"state": "none", "preview": True, "teams": 18, "champion": None, "rounds": [
+            {"title": t, "matches": [{"no": i + 1, "a": None, "b": None, "winner": None, "bye": False, "technical": False,
+                                      "starts": None, "score": None} for i in range(n)]}
+            for t, n in (("1/16 финала", 16), ("1/8 финала", 8), ("1/4 финала", 4), ("Полуфинал", 2), ("Финал", 1), ("Матч за 3-е место", 1))]})
     if path == "/panel-test/api/bracket":
         return route.fulfill(json={"state": "locked", "champion": None, "rounds": [
             {"title": "Полуфинал", "matches": [
@@ -65,6 +70,10 @@ def handler(route, request):
                  "technical": False, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
                  "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]}],
             "podium": {"first": None, "second": None, "third": None}})
+    if path == "/panel-test/api/streamer":
+        body = json.loads(request.post_data or "{}")
+        POSTS.append((path, body))
+        return route.fulfill(json={"streamer": body.get("on")})
     if path == "/panel-test/api/channel" or (path.startswith("/panel-test/api/matches/") and path.endswith("publish")):
         if request.method == "POST":
             POSTS.append((path, json.loads(request.post_data or "null")))
@@ -316,6 +325,12 @@ with sync_playwright() as pw:
     pg.click('[data-tab="settings"]')
     pg.wait_for_timeout(300)
     assert pg.query_selector("#sPost") is None, "post channel field moved to Канал tab"
+    pg.click("#streamToggle")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/streamer", {"on": True}) and pg.is_visible("#streamBadge")
+    pg.click("#streamToggle")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/streamer", {"on": False}) and not pg.is_visible("#streamBadge")
     assert pg.is_visible("#resetBtn"), "owner sees finish tournament"
     pg.screenshot(path=OUT / "7d-settings.png", full_page=True)
     pg.click("#resetBtn")
@@ -385,6 +400,24 @@ with sync_playwright() as pw:
     pg.click('[data-tab="audit"]')
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "13-audit.png")
+
+    STATE["me"] = {"id": 3, "login": "ref", "is_owner": False, "is_judge": True, "twofa": False, "tg_chat_id": None, "streamer": True}
+    pg = page(viewport={"width": 1280, "height": 800})
+    pg.goto("http://ec.test/panel-test")
+    pg.wait_for_timeout(400)
+    assert pg.is_visible("#streamBadge"), "streamer badge for all roles"
+    pg.click('[data-tab="teams"]')
+    pg.wait_for_timeout(400)
+    blur = pg.eval_on_selector("#rows .sens", "e => getComputedStyle(e).filter")
+    assert "blur" in blur, blur
+    assert "blur" not in pg.eval_on_selector("#rows .name", "e => getComputedStyle(e).filter"), "team names stay visible"
+    pg.screenshot(path=OUT / "18-streamer-teams.png", full_page=True)
+    STATE["preview"] = True
+    pg.click('[data-tab="bracket"]')
+    pg.wait_for_timeout(400)
+    assert "Матч за 3-е место" in pg.inner_text("#bracket") and "примерная сетка на 18" in pg.inner_text("#bHint")
+    pg.screenshot(path=OUT / "19-preview-bracket.png", full_page=True)
+    STATE["preview"] = False
 
     STATE["me"] = {"id": 4, "login": "vice", "is_owner": False, "is_senior": True, "twofa": False, "tg_chat_id": None}
     pg = page(viewport={"width": 1280, "height": 800})

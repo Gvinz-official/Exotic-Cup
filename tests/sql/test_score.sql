@@ -47,3 +47,11 @@ BEGIN
   UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
   UPDATE settings SET value = '1' WHERE key = 'registration_open';
 END $$;
+
+-- режим стримера: настройка выключена по умолчанию и сохраняется
+DO $$ BEGIN
+  ASSERT (SELECT streamer_mode FROM get_settings()) = '0', 'streamer off by default';
+  PERFORM set_setting('streamer_mode', '1');
+  ASSERT (SELECT streamer_mode FROM get_settings()) = '1', 'streamer on';
+  PERFORM set_setting('streamer_mode', '0');
+END $$;

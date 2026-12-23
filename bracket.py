@@ -81,3 +81,22 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
     if not public:
         shaped["token"] = str(max(r["id"] for r in rows))  # какой черновик видит админ
     return shaped
+
+
+def preview_bracket(teams: int) -> dict:
+    """Примерная пустая сетка до сборки: раунды и места под нынешнее число команд, без пар."""
+    n = max(teams, 2)
+    size, total = 2, 1
+    while size < n:
+        size, total = size * 2, total + 1
+    empty = {"a": None, "b": None, "winner": None, "bye": False, "technical": False, "starts": None, "score": None}
+    rounds, no = [], 0
+    for rnd in range(1, total + 1):
+        matches = []
+        for _ in range(size // 2 ** rnd):
+            no += 1
+            matches.append({**empty, "no": no})
+        rounds.append({"title": round_title(rnd, total), "matches": matches})
+    if n >= 4:
+        rounds.append({"title": THIRD_PLACE, "matches": [{**empty, "no": no + 1}]})
+    return {"state": "none", "rounds": rounds, "champion": None, "preview": True, "teams": teams}

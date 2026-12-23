@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
 import admin  # noqa: E402
-from bracket import shape_bracket  # noqa: E402
+from bracket import preview_bracket, shape_bracket  # noqa: E402
 from settings_rules import requirements_from  # noqa: E402
 import bot  # noqa: E402
 import db  # noqa: E402
@@ -132,7 +132,8 @@ def requirements() -> dict:
 def public_bracket() -> dict:
     info = db.info()
     if info["bracket_state"] != "locked":
-        return {"state": info["bracket_state"], "rounds": [], "champion": None}
+        # до закрепления пары не показываем — только примерную пустую сетку под нынешнее число команд
+        return {**preview_bracket(info["taken"]), "state": info["bracket_state"]}
     return shape_bracket(db.bracket_rows(), "locked", public=True)
 
 
