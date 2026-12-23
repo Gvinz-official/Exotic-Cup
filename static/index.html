@@ -188,6 +188,7 @@
   .my-card.checkin { border-color: rgba(232,181,74,.6); }
   .my-card.ok { border-color: rgba(110,231,168,.55); }
   .side .score { margin-left: auto; font-weight: 800; color: var(--gold-hi); padding-left: 8px; }
+  .podium { margin-top: 6px; font-weight: 700; font-size: 14px; white-space: pre-wrap; }
   .note { color: var(--muted); font-size: 13px; margin-top: 12px; text-align: left; white-space: pre-line; }
   .my-actions { display: grid; gap: 8px; margin-top: 14px; }
   #swapForm textarea { resize: vertical; min-height: 84px; }
@@ -318,7 +319,7 @@
     <div class="frame panel">
       <h2 class="panel-title">Сетка турнира</h2>
       <p class="panel-sub" id="bracketSub">Матчи на вылет: победитель проходит дальше</p>
-      <div class="champion hidden" id="champion"><span class="crown" aria-hidden="true"></span><b class="gold-text" id="championName"></b><small>Чемпион Exotic Cup</small></div>
+      <div class="champion hidden" id="champion"><span class="crown" aria-hidden="true"></span><b class="gold-text" id="championName"></b><small>Чемпион Exotic Cup</small><p class="podium" id="podium"></p></div>
     </div>
     <div class="bracket" id="bracket" tabindex="0" aria-label="Сетка, листается вбок"></div>
   </section>
@@ -610,6 +611,7 @@
   const fmtP = (p) => `${p.nick} · ${p.game_id}${p.server ? ` (${p.server})` : ""}`;
   const STATUS = {
     upcoming: "Ваш матч", waiting: "Ждём соперника", lost: "Турнир для вас завершён", champion: "Вы чемпионы!",
+    second: "2-е место!", third: "3-е место!",
   };
   function renderMatch(m) {
     const card = $("matchCard"); card.replaceChildren(); card.classList.toggle("hidden", !m);
@@ -628,6 +630,10 @@
       add("p", null, m.opponent ? `Поражение от «${m.opponent}». Спасибо за игру!` : "Спасибо за игру!");
     } else if (m.status === "champion") {
       add("p", null, "Поздравляем с победой в Exotic Cup! 🏆");
+    } else if (m.status === "second") {
+      add("p", null, m.opponent ? `Финал против «${m.opponent}». Поздравляем со вторым местом! 🥈` : "Поздравляем со вторым местом! 🥈");
+    } else if (m.status === "third") {
+      add("p", null, "Победа в матче за 3-е место. Поздравляем с бронзой! 🥉");
     }
   }
   function renderCheckin(c) {
@@ -764,6 +770,8 @@
       }
       $("champion").classList.toggle("hidden", !b.champion);
       $("championName").textContent = b.champion || "";
+      const pd = b.podium || {};
+      $("podium").textContent = [pd.second && `🥈 ${pd.second}`, pd.third && `🥉 ${pd.third}`].filter(Boolean).join("   ");
       $("bracketSub").textContent = b.champion ? "Турнир завершён" : "Матчи на вылет: победитель проходит дальше";
       const mine = state.my_team?.team_name;
       for (const rd of b.rounds) {

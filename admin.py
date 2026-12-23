@@ -632,7 +632,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         for x in sorted(rows, key=lambda y: (y["round"], y["slot"])):
             if x["winner"] is None or x["team_a"] is None or x["team_b"] is None:
                 continue
-            out.append({"id": x["id"], "no": numbers[x["id"]], "round": round_title(x["round"], total),
+            out.append({"id": x["id"], "no": numbers[x["id"]], "round": round_title(x["round"], total, x.get("slot", 0)),
                         "a": x["team_a_name"], "b": x["team_b_name"],
                         "winner": x["team_a_name"] if x["winner"] == x["team_a"] else x["team_b_name"],
                         "score": [x["score_a"], x["score_b"]] if x.get("score_a") is not None else None,
@@ -759,8 +759,12 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             raise HTTPException(422, "Укажите время начала")
         if start < datetime.now(timezone.utc) - timedelta(minutes=5):
             raise HTTPException(422, "Время должно быть в будущем")
-        ready = sorted((x for x in db.bracket_rows() if x["round"] == round_no and x["winner"] is None
-                        and x["team_a"] is not None and x["team_b"] is not None), key=lambda x: x["slot"])
+        rows = db.bracket_rows()
+        total = max((x["round"] for x in rows), default=0)
+        # в последнем раунде матч за 3-е место (слот 1) играют перед финалом
+        ready = sorted((x for x in rows if x["round"] == round_no and x["winner"] is None
+                        and x["team_a"] is not None and x["team_b"] is not None),
+                       key=lambda x: (0 if round_no == total and x["slot"] == 1 else 1, x["slot"]))
         if not ready:
             raise HTTPException(409, "В этом раунде нет матчей, где уже известны обе команды")
         for i, x in enumerate(ready):

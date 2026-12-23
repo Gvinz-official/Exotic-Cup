@@ -63,7 +63,7 @@ def alert_items(rows: list[dict], now: datetime) -> list[Item]:
 
 
 def render_alert(kind: str, r: dict) -> str:
-    head = f"Матч #{r['match_no']} ({round_title(r['round'], r['total_rounds'])}): {r['team_a_name']} vs {r['team_b_name']}"
+    head = f"Матч #{r['match_no']} ({round_title(r['round'], r['total_rounds'], 1 if r.get('is_third') else 0)}): {r['team_a_name']} vs {r['team_b_name']}"
     if kind == "nolobby":
         return f"⚠️ {head}\nНачало в {fmt_time(r['starts_at'])}, а код лобби ещё не назначен."
     return (f"⏳ {head}\nМатч начался в {fmt_time(r['starts_at'])}, прошло 30 минут, а результата нет. "
@@ -71,7 +71,7 @@ def render_alert(kind: str, r: dict) -> str:
 
 
 def render(kind: str, r: dict) -> str:
-    title = round_title(r["round"], r["total_rounds"])
+    title = round_title(r["round"], r["total_rounds"], 1 if r.get("is_third") else 0)
     head = f"Матч #{r['match_no']} ({title})"
     vs = f"⚔️ {r['team_a_name']} vs {r['team_b_name']}"
     if kind == "time":

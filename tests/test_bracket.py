@@ -82,3 +82,38 @@ def test_score_is_shown_when_set():
         assert b["rounds"][0]["matches"][1]["score"] is None
         assert b["rounds"][1]["matches"][0]["score"] is None
     assert shape_bracket(rows, "locked")["rounds"][0]["matches"][0]["posted"] is False
+
+
+def _r(i, rnd, slot, a=None, an=None, b=None, bn=None, w=None):
+    return {"id": i, "round": rnd, "slot": slot, "team_a": a, "team_a_name": an, "team_b": b, "team_b_name": bn,
+            "winner": w, "technical": False, "starts_at": None}
+
+
+FOUR = [_r(1, 1, 0, 1, "A", 2, "B", 1), _r(2, 1, 1, 3, "C", 4, "D", 4),
+        _r(3, 2, 0, 1, "A", 4, "D", 4), _r(4, 2, 1, 2, "B", 3, "C", 3)]
+
+
+def test_third_place_is_its_own_column_and_podium():
+    from bracket import shape_bracket
+    b = shape_bracket(FOUR, "locked")
+    assert [r["title"] for r in b["rounds"]] == ["Полуфинал", "Финал", "Матч за 3-е место"]
+    assert [m["no"] for m in b["rounds"][1]["matches"]] == [3] and b["rounds"][2]["matches"][0]["no"] == 4
+    assert b["champion"] == "D" and b["podium"] == {"first": "D", "second": "A", "third": "C"}
+    pub = shape_bracket(FOUR, "locked", public=True)
+    assert pub["podium"]["third"] == "C" and pub["rounds"][2]["title"] == "Матч за 3-е место"
+
+
+def test_podium_partial_and_without_third_match():
+    from bracket import shape_bracket
+    rows = [dict(r) for r in FOUR]
+    rows[3]["winner"] = None
+    b = shape_bracket(rows, "locked")
+    assert b["podium"] == {"first": "D", "second": "A", "third": None}
+    three = [_r(1, 1, 0, 1, "A", None, None, 1), _r(2, 1, 1, 3, "C", 4, "D", 4), _r(3, 2, 0, 1, "A", 4, "D", 1)]
+    b = shape_bracket(three, "locked")
+    assert [r["title"] for r in b["rounds"]] == ["Полуфинал", "Финал"] and b["podium"]["third"] is None
+
+
+def test_round_title_for_third_place():
+    from bracket import round_title
+    assert round_title(2, 2, 1) == "Матч за 3-е место" and round_title(2, 2, 0) == "Финал" and round_title(2, 2) == "Финал"

@@ -458,6 +458,20 @@ BEGIN
     END IF;
 END $$;
 
+-- Проигравший полуфинала идёт в матч за 3-е место: последний раунд, слот 1 (если такой матч есть).
+CREATE OR REPLACE FUNCTION _feed_third(p_round int, p_slot int, p_team bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF p_round <> (SELECT max(round) FROM matches) - 1 THEN
+        RETURN;
+    END IF;
+    IF p_slot % 2 = 0 THEN
+        UPDATE matches SET team_a = p_team WHERE round = p_round + 1 AND slot = 1;
+    ELSE
+        UPDATE matches SET team_b = p_team WHERE round = p_round + 1 AND slot = 1;
+    END IF;
+END $$;
+
 -- Собрать или перемешать черновик сетки: случайные пары и случайные пропуски.
 CREATE OR REPLACE FUNCTION bracket_build() RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -492,6 +506,10 @@ BEGIN
         INSERT INTO matches (round, slot)
         SELECT r, s FROM generate_series(0, v_size / (2 ^ r)::int - 1) s;
     END LOOP;
+    -- матч за 3-е место: проигравшие в полуфиналах (нужно хотя бы 4 команды, иначе в полуфинале пропуск)
+    IF v_n >= 4 THEN
+        INSERT INTO matches (round, slot) VALUES (v_rounds, 1);
+    END IF;
 
     -- случайные матчи первого раунда получают пропуск (не больше одного на матч)
     SELECT COALESCE(array_agg(s), '{}') INTO v_byes FROM (
@@ -572,6 +590,7 @@ BEGIN
                        result_sent = CASE WHEN result_sent = 'undo' THEN 'undo' ELSE NULL END
     WHERE id = p_match;
     PERFORM _feed_next(m.round, m.slot, p_team);
+    PERFORM _feed_third(m.round, m.slot, CASE WHEN p_team = m.team_a THEN m.team_b ELSE m.team_a END);
 END $$;
 
 CREATE OR REPLACE FUNCTION match_undo(p_match bigint) RETURNS void
@@ -593,10 +612,18 @@ BEGIN
     IF FOUND AND (nxt.starts_at IS NOT NULL OR nxt.lobby_code IS NOT NULL) THEN
         RAISE EXCEPTION 'Следующему матчу уже назначены время или лобби — сначала снимите их' USING ERRCODE = 'EC034';
     END IF;
+    IF m.round = (SELECT max(round) FROM matches) - 1 THEN
+        SELECT * INTO nxt FROM matches WHERE round = m.round + 1 AND slot = 1;
+        IF FOUND AND (nxt.winner IS NOT NULL OR nxt.starts_at IS NOT NULL OR nxt.lobby_code IS NOT NULL) THEN
+            RAISE EXCEPTION 'Матч за 3-е место уже сыгран или запланирован — сначала отмените его результат, время и лобби'
+                USING ERRCODE = 'EC034';
+        END IF;
+    END IF;
     UPDATE matches SET winner = NULL, technical = false, score_a = NULL, score_b = NULL, post_ref = NULL,
                        result_sent = CASE WHEN result_sent IN ('ok', 'undo') THEN 'undo' ELSE NULL END
     WHERE id = p_match;
     PERFORM _feed_next(m.round, m.slot, NULL);
+    PERFORM _feed_third(m.round, m.slot, NULL);
 END $$;
 
 -- Регистрации по дням (по Ташкенту) за последние p_days дней, включая дни без заявок.
@@ -613,7 +640,7 @@ $$;
 
 REVOKE ALL ON matches FROM PUBLIC;
 REVOKE ALL ON SEQUENCE matches_id_seq FROM PUBLIC;
-REVOKE ALL ON FUNCTION _bracket_state(), _feed_next(int, int, bigint), bracket_state(),
+REVOKE ALL ON FUNCTION _bracket_state(), _feed_next(int, int, bigint), _feed_third(int, int, bigint), bracket_state(),
     tournament_info(), set_registration(boolean), bracket_build(), bracket_lock(text), bracket_get(),
     match_undo(bigint), registrations_by_day(int) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bracket_state(), tournament_info(), set_registration(boolean),
@@ -733,7 +760,7 @@ RETURNS TABLE (match_id bigint, match_no int, round int, total_rounds int,
                winner_name text, technical boolean, starts_at timestamptz,
                lobby_code text, referee text, lobby_at timestamptz,
                time_sent text, reminder_sent text, lobby_sent text, result_sent text,
-               fp_time text, fp_lobby text, fp_result text, fp_cancel text)
+               fp_time text, fp_lobby text, fp_result text, fp_cancel text, is_third boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     WITH numbered AS (
         SELECT m, (row_number() OVER (ORDER BY m.round, m.slot))::int AS no,
@@ -743,7 +770,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT (n.m).id, n.no, (n.m).round, n.total, a.team_name, b.team_name, a.tg_id, b.tg_id,
            w.team_name, (n.m).technical, (n.m).starts_at, (n.m).lobby_code, (n.m).referee, (n.m).lobby_at,
            (n.m).time_sent, (n.m).reminder_sent, (n.m).lobby_sent, (n.m).result_sent,
-           _notify_fp(n.m, 'time'), _notify_fp(n.m, 'lobby'), _notify_fp(n.m, 'result'), _notify_fp(n.m, 'cancel')
+           _notify_fp(n.m, 'time'), _notify_fp(n.m, 'lobby'), _notify_fp(n.m, 'result'), _notify_fp(n.m, 'cancel'),
+           ((n.m).round = n.total AND (n.m).slot = 1)
     FROM numbered n
     JOIN teams a ON a.id = (n.m).team_a
     JOIN teams b ON b.id = (n.m).team_b
@@ -1063,9 +1091,10 @@ END $$;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS alert_late text;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS alert_lobby text;
 
-CREATE OR REPLACE FUNCTION admin_alert_queue()
+DROP FUNCTION IF EXISTS admin_alert_queue();
+CREATE FUNCTION admin_alert_queue()
 RETURNS TABLE (match_id bigint, match_no int, round int, total_rounds int, team_a_name text, team_b_name text,
-               starts_at timestamptz, lobby_code text, alert_late text, alert_lobby text, fp text)
+               starts_at timestamptz, lobby_code text, alert_late text, alert_lobby text, fp text, is_third boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     WITH numbered AS (
         SELECT m, (row_number() OVER (ORDER BY m.round, m.slot))::int AS no,
@@ -1073,7 +1102,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
         FROM matches m
     )
     SELECT (n.m).id, n.no, (n.m).round, n.total, a.team_name, b.team_name, (n.m).starts_at, (n.m).lobby_code,
-           (n.m).alert_late, (n.m).alert_lobby, (n.m).starts_at::text
+           (n.m).alert_late, (n.m).alert_lobby, (n.m).starts_at::text, ((n.m).round = n.total AND (n.m).slot = 1)
     FROM numbered n
     JOIN teams a ON a.id = (n.m).team_a
     JOIN teams b ON b.id = (n.m).team_b

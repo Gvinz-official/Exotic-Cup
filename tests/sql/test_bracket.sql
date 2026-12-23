@@ -92,7 +92,8 @@ DO $$ BEGIN
   PERFORM bracket_build();
   ASSERT (SELECT count(*) FROM bracket_get() WHERE round = 1) = 4, 'r1';
   ASSERT (SELECT count(*) FROM bracket_get() WHERE round = 2) = 2, 'r2';
-  ASSERT (SELECT count(*) FROM bracket_get() WHERE round = 3) = 1, 'r3';
+  ASSERT (SELECT count(*) FROM bracket_get() WHERE round = 3 AND slot = 0) = 1, 'r3 final';
+  ASSERT (SELECT count(*) FROM bracket_get() WHERE round = 3 AND slot = 1) = 1, 'r3 third place';
   ASSERT (SELECT count(DISTINCT x) FROM (SELECT team_a x FROM bracket_get() WHERE round = 1
                                           UNION ALL SELECT team_b FROM bracket_get() WHERE round = 1) t) = 8, 'all teams once';
   PERFORM bracket_lock((SELECT max(id)::text FROM matches));
@@ -143,10 +144,10 @@ BEGIN
   END LOOP;
   SELECT * INTO m FROM bracket_get() WHERE round = 2 AND slot = 1;
   PERFORM match_win(m.id, m.team_a);
-  SELECT * INTO fin FROM bracket_get() WHERE round = 3;
+  SELECT * INTO fin FROM bracket_get() WHERE round = 3 AND slot = 0;
   PERFORM match_win(fin.id, fin.team_b);
-  ASSERT (SELECT winner FROM bracket_get() WHERE round = 3) = fin.team_b, 'champion';
-  ASSERT (SELECT team_b_name FROM bracket_get() WHERE round = 3) IS NOT NULL, 'names';
+  ASSERT (SELECT winner FROM bracket_get() WHERE round = 3 AND slot = 0) = fin.team_b, 'champion';
+  ASSERT (SELECT team_b_name FROM bracket_get() WHERE round = 3 AND slot = 0) IS NOT NULL, 'names';
 END $$;
 
 -- 10. роль приложения не пишет в matches; функции вызывает
@@ -154,7 +155,7 @@ SET ROLE exotic_app;
 SELECT pg_temp.expect_err($q$DELETE FROM matches$q$, '42501');
 SELECT pg_temp.expect_err($q$UPDATE settings SET value = 'none' WHERE key = 'bracket_state'$q$, '42501');
 DO $$ BEGIN
-  ASSERT (SELECT count(*) FROM bracket_get()) = 7, 'app reads bracket';
+  ASSERT (SELECT count(*) FROM bracket_get()) = 8, 'app reads bracket (7 + third place)';
   ASSERT (SELECT count(*) FROM registrations_by_day(30)) >= 1, 'stats';
 END $$;
 RESET ROLE;

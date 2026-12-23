@@ -33,7 +33,7 @@ def archive_csv(teams: list[dict], rows: list[dict]) -> bytes:
             if x["winner"] is not None:
                 win = x["team_a_name"] if x["winner"] == x["team_a"] else x["team_b_name"]
             starts = x["starts_at"].astimezone(TASHKENT).strftime("%d.%m.%Y %H:%M") if x.get("starts_at") else ""
-            w.writerow([csv_safe(v) for v in (no, round_title(x["round"], total), x["team_a_name"] or "",
+            w.writerow([csv_safe(v) for v in (no, round_title(x["round"], total, x.get("slot", 0)), x["team_a_name"] or "",
                                               x["team_b_name"] or "", win or "", "да" if x.get("technical") else "",
                                               starts)])
     return ("\ufeff" + buf.getvalue()).encode("utf-8")

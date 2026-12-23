@@ -789,12 +789,14 @@
     $("bHint").textContent = { none: "Сначала закройте регистрацию на главной, затем соберите сетку: пары и пропуски распределятся случайно.",
       draft: "Это черновик: перемешивайте сколько нужно. После закрепления порядок пар изменить будет нельзя.",
       locked: "Отмечайте победителей: команда сразу переходит в следующий матч. Ошибку можно отменить, пока следующий матч не сыгран." }[b.state];
-    $("bChamp").classList.toggle("hidden", !b.champion); $("bChampName").textContent = b.champion ? "Чемпион: " + b.champion : "";
+    $("bChamp").classList.toggle("hidden", !b.champion);
+    const pd = b.podium || {};
+    $("bChampName").textContent = b.champion ? [`🥇 ${pd.first || b.champion}`, pd.second && `🥈 ${pd.second}`, pd.third && `🥉 ${pd.third}`].filter(Boolean).join("   ") : "";
     const box = $("bracket"); box.replaceChildren();
     b.rounds.forEach((rd, ri) => {
       const col = el("div", "round"), cells = el("div", "cells");
       col.append(el("h3", null, rd.title));
-      if (b.state === "locked" && rd.matches.some((m) => m.a && m.b && !m.winner)) {
+      if (b.state === "locked" && rd.title !== "Матч за 3-е место" && rd.matches.some((m) => m.a && m.b && !m.winner)) {
         const rt = btn("Время раунда", "round-time", () => roundDialog(ri + 1, rd.title)); col.append(rt);
       }
       for (const m of rd.matches) {

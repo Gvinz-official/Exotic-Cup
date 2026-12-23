@@ -43,7 +43,7 @@ def test_eliminated_and_champion():
     rows = [row(1, 1, 0, 1, 2, winner=1), row(2, 1, 1, 3, 4, winner=3), row(3, 2, 0, 1, 3, winner=1)]
     assert my_match(rows, 2, NOW)["status"] == "lost"
     assert my_match(rows, 2, NOW)["opponent"] == "Alpha"
-    assert my_match(rows, 3, NOW)["status"] == "lost"
+    assert my_match(rows, 3, NOW)["status"] == "second"  # проиграл финал — 2-е место
     assert my_match(rows, 1, NOW)["status"] == "champion"
 
 
@@ -105,3 +105,15 @@ def test_request_note_requires_each_field():
     for args in (("", "B", "причина"), ("A", " ", "причина"), ("A", "B", "x"), ("A" * 201, "B", "причина")):
         with pytest.raises(ValueError):
             request_note(*args)
+
+
+def test_third_place_statuses():
+    rows = [row(1, 1, 0, 1, 2, winner=1), row(2, 1, 1, 3, 4, winner=4),
+            row(3, 2, 0, 1, 4), row(4, 2, 1, 2, 3)]
+    m = my_match(rows, 2, NOW)
+    assert m["status"] == "upcoming" and m["round"] == "Матч за 3-е место" and m["opponent"] == "Charlie"
+    rows[2]["winner"], rows[3]["winner"] = 4, 3
+    assert my_match(rows, 4, NOW)["status"] == "champion"
+    assert my_match(rows, 1, NOW)["status"] == "second"
+    assert my_match(rows, 3, NOW)["status"] == "third"
+    assert my_match(rows, 2, NOW)["status"] == "lost"

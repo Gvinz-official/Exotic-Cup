@@ -60,7 +60,11 @@ def handler(route, request):
                  "delivery": {"time": None, "reminder": None, "lobby": None, "result": "ok"}}]},
             {"title": "Финал", "matches": [{"id": 3, "no": 3, "a": None, "b": {"id": 13, "name": "Ice Kings"}, "winner": None, "bye": False,
                  "technical": False, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
-                 "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]}]})
+                 "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]},
+            {"title": "Матч за 3-е место", "matches": [{"id": 4, "no": 4, "a": None, "b": {"id": 12, "name": "Snow Owls"}, "winner": None, "bye": False,
+                 "technical": False, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
+                 "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]}],
+            "podium": {"first": None, "second": None, "third": None}})
     if path == "/panel-test/api/channel" or (path.startswith("/panel-test/api/matches/") and path.endswith("publish")):
         if request.method == "POST":
             POSTS.append((path, json.loads(request.post_data or "null")))
@@ -245,6 +249,12 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(300)
     assert not pg.is_visible("#checkinBtn") and pg.is_visible("#swapPending")
     pg.screenshot(path=OUT / "6c-mine-waiting.png", full_page=True)
+    MY.update(match={"no": 4, "round": "Матч за 3-е место", "status": "third", "opponent": "Frost Wolves", "starts": None,
+                     "lobby": None, "referee": None}, request=None)
+    pg = page(**mobile)
+    pg.goto("http://ec.test/")
+    pg.wait_for_timeout(300)
+    assert "3-е место!" in pg.inner_text("#matchCard") and "бронзой" in pg.inner_text("#matchCard"), pg.inner_text("#matchCard")
     pg.click("#bracketBtn")
     pg.wait_for_timeout(300)
     assert "<b>xss</b>" in pg.inner_text("#bracket") and pg.query_selector("#bracket b") is None, "bracket xss"
@@ -259,6 +269,7 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "7b-admin-bracket.png", full_page=True)
     assert "2" in pg.inner_text(".mscore >> nth=1"), "score shown"
+    assert "Матч за 3-е место" in pg.inner_text("#bracket"), "third place column"
     pg.click('.win-btn:text-is("Победа") >> nth=1')
     pg.wait_for_timeout(300)
     assert pg.is_checked("#mdPub") and "@ExoticMLBB" in pg.inner_text("#mdFields")

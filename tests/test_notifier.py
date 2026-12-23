@@ -267,3 +267,12 @@ def test_notifier_sends_admin_alerts_once_and_marks():
 def test_notifier_without_admin_send_ignores_alerts():
     store = FakeStore([])
     assert Notifier(store, lambda *a: True, clock=lambda: NOW).process() is None
+
+
+def test_third_place_title_in_messages():
+    from notifier import render, render_alert
+    r = {**row(starts_at=NOW), "round": 2, "total_rounds": 2, "is_third": True}
+    assert "Матч за 3-е место" in render("time", r)
+    a = {"match_no": 4, "round": 2, "total_rounds": 2, "team_a_name": "A", "team_b_name": "B",
+         "starts_at": NOW, "is_third": True}
+    assert "Матч за 3-е место" in render_alert("late", a)

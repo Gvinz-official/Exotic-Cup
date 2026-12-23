@@ -1,7 +1,7 @@
 """Что видит и получает капитан: «мой матч», чек-ин, рассылки организаторов."""
 from datetime import datetime
 
-from bracket import round_title
+from bracket import is_third, round_title
 from tz import fmt_time
 
 CHECKIN_BUTTON = "✅ Мы на месте"
@@ -24,7 +24,7 @@ def my_match(rows: list[dict], team_id: int, now: datetime) -> dict | None:
     active = [r for r in mine if r["winner"] is None]
     r = min(active, key=lambda x: x["round"]) if active else max(mine, key=lambda x: x["round"])
     opp_id, opp_name = _side(r, team_id)
-    out = {"no": numbers[r["id"]], "round": round_title(r["round"], total), "opponent": opp_name,
+    out = {"no": numbers[r["id"]], "round": round_title(r["round"], total, r.get("slot", 0)), "opponent": opp_name,
            "starts": fmt_time(r["starts_at"]) if r.get("starts_at") else None, "lobby": None, "referee": None}
     if active:
         if opp_id is None:
@@ -33,8 +33,13 @@ def my_match(rows: list[dict], team_id: int, now: datetime) -> dict | None:
         if lobby_due:
             out.update(lobby=r["lobby_code"], referee=r.get("referee"))
         return {**out, "status": "upcoming"}
+    third, final = is_third(r, total), r["round"] == total
     if r["winner"] == team_id:
-        return {**out, "status": "champion" if r["round"] == total else "waiting"}
+        if third:
+            return {**out, "status": "third"}
+        return {**out, "status": "champion" if final else "waiting"}
+    if final and not third:
+        return {**out, "status": "second", "starts": None}
     return {**out, "status": "lost", "starts": None}
 
 

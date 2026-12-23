@@ -32,7 +32,7 @@ DO $$ BEGIN
 END $$;
 
 -- 1. время назначается только матчу с обеими командами; очередь получает «время» и «напоминание»
-SELECT pg_temp.expect_err($q$SELECT match_schedule((SELECT id FROM matches WHERE round = 2), now() + interval '1 day')$q$, 'EC033');
+SELECT pg_temp.expect_err($q$SELECT match_schedule((SELECT id FROM matches WHERE round = 2 AND slot = 0), now() + interval '1 day')$q$, 'EC033');
 DO $$
 DECLARE m bigint := (SELECT id FROM matches WHERE round = 1 AND slot = 0); q record;
 BEGIN
@@ -98,7 +98,7 @@ SELECT pg_temp.expect_err($q$SELECT match_lobby((SELECT id FROM matches WHERE ro
 
 -- 4. нельзя отменить результат, если следующему матчу уже назначено время
 DO $$
-DECLARE m record; f bigint := (SELECT id FROM matches WHERE round = 2);
+DECLARE m record; f bigint := (SELECT id FROM matches WHERE round = 2 AND slot = 0);
 BEGIN
   SELECT * INTO m FROM matches WHERE round = 1 AND slot = 0;
   PERFORM match_win(m.id, m.team_a);
@@ -106,7 +106,7 @@ BEGIN
 END $$;
 SELECT pg_temp.expect_err($q$SELECT match_undo((SELECT id FROM matches WHERE round = 1 AND slot = 0))$q$, 'EC034');
 DO $$ BEGIN
-  PERFORM match_schedule((SELECT id FROM matches WHERE round = 2), NULL);
+  PERFORM match_schedule((SELECT id FROM matches WHERE round = 2 AND slot = 0), NULL);
   PERFORM match_undo((SELECT id FROM matches WHERE round = 1 AND slot = 0));
 END $$;
 
@@ -114,7 +114,7 @@ END $$;
 SET ROLE exotic_app;
 SELECT pg_temp.expect_err($q$UPDATE matches SET lobby_sent = 'ok'$q$, '42501');
 DO $$ BEGIN
-  ASSERT (SELECT count(*) FROM bracket_full()) = 3, 'app reads full bracket';
+  ASSERT (SELECT count(*) FROM bracket_full()) = 4, 'app reads full bracket (3 + third place)';
 END $$;
 RESET ROLE;
 

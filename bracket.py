@@ -4,9 +4,31 @@ from tz import fmt_time, to_local_input
 ROUND_NAMES = ["Финал", "Полуфинал", "1/4 финала", "1/8 финала", "1/16 финала", "1/32 финала"]
 
 
-def round_title(round_no: int, total: int) -> str:
+THIRD_PLACE = "Матч за 3-е место"
+
+
+def is_third(r: dict, total: int) -> bool:
+    """Матч за 3-е место — второй матч последнего раунда (рядом с финалом)."""
+    return r["round"] == total and r.get("slot") == 1
+
+
+def round_title(round_no: int, total: int, slot: int = 0) -> str:
+    if round_no == total and slot == 1:
+        return THIRD_PLACE
     left = total - round_no  # 0 = финал
     return ROUND_NAMES[left] if left < len(ROUND_NAMES) else f"Раунд {round_no}"
+
+
+def _winner_name(r: dict | None) -> str | None:
+    if not r or r["winner"] is None:
+        return None
+    return r["team_a_name"] if r["winner"] == r["team_a"] else r["team_b_name"]
+
+
+def _loser_name(r: dict | None) -> str | None:
+    if not r or r["winner"] is None or r["team_a"] is None or r["team_b"] is None:
+        return None
+    return r["team_b_name"] if r["winner"] == r["team_a"] else r["team_a_name"]
 
 
 def _team(team_id, name, public: bool):
@@ -21,16 +43,22 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
     total = max(r["round"] for r in rows)
     rounds = []
     numbers = {r["id"]: i + 1 for i, r in enumerate(sorted(rows, key=lambda x: (x["round"], x["slot"])))}
-    for no in range(1, total + 1):
+    columns = [(round_title(no, total), [x for x in rows if x["round"] == no and not is_third(x, total)])
+               for no in range(1, total + 1)]
+    third_rows = [x for x in rows if is_third(x, total)]
+    if third_rows:
+        columns.append((THIRD_PLACE, third_rows))
+    for title, col in columns:
+        no = col[0]["round"] if col else 0
         matches = []
-        for r in (x for x in rows if x["round"] == no):
+        for r in col:
             winner = None
             if r["winner"] is not None:
                 winner = "a" if r["winner"] == r["team_a"] else "b"
             m = {"a": _team(r["team_a"], r["team_a_name"], public),
                  "b": _team(r["team_b"], r["team_b_name"], public),
                  "winner": winner,
-                 "bye": no == 1 and (r["team_a"] is None) != (r["team_b"] is None),
+                 "bye": r["round"] == 1 and (r["team_a"] is None) != (r["team_b"] is None),
                  "no": numbers[r["id"]],
                  "technical": bool(r.get("technical")),
                  "score": [r["score_a"], r["score_b"]] if r.get("score_a") is not None and r.get("score_b") is not None else None,
@@ -44,12 +72,12 @@ def shape_bracket(rows: list[dict], state: str, public: bool = False) -> dict:
                 m["delivery"] = {k: r.get(f"{k}_sent") for k in ("time", "reminder", "lobby", "result")}
                 m["posted"] = bool(r.get("post_ref"))
             matches.append(m)
-        rounds.append({"title": round_title(no, total), "matches": matches})
-    final = rows[-1] if rows[-1]["round"] == total else next(r for r in rows if r["round"] == total)
-    champion = None
-    if final["winner"] is not None:
-        champion = final["team_a_name"] if final["winner"] == final["team_a"] else final["team_b_name"]
-    shaped = {"state": state, "rounds": rounds, "champion": champion}
+        rounds.append({"title": title, "matches": matches})
+    final = next(r for r in rows if r["round"] == total and not is_third(r, total))
+    third = third_rows[0] if third_rows else None
+    champion = _winner_name(final)
+    podium = {"first": champion, "second": _loser_name(final), "third": _winner_name(third)}
+    shaped = {"state": state, "rounds": rounds, "champion": champion, "podium": podium}
     if not public:
         shaped["token"] = str(max(r["id"] for r in rows))  # какой черновик видит админ
     return shaped

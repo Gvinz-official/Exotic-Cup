@@ -38,7 +38,7 @@ def matches_payload(rows: list[dict], teams: list[dict], state: str) -> dict:
     ready.sort(key=lambda r: (r["starts_at"] is None, r["starts_at"] or 0, numbers[r["id"]]))
     return {"state": state, "matches": [{
         "no": numbers[r["id"]],
-        "round": round_title(r["round"], total),
+        "round": round_title(r["round"], total, r.get("slot", 0)),
         "starts": fmt_time(r["starts_at"]) if r.get("starts_at") else None,
         "blue": _team(by_id[r["team_a"]]),
         "red": _team(by_id[r["team_b"]]),
