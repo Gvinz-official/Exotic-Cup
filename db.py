@@ -313,3 +313,11 @@ def match_score(match_id: int, score_a: int, score_b: int) -> None:
 
 def match_post_set(match_id: int, ref: str) -> None:
     _call("SELECT match_post_set(%s, %s)", (match_id, ref))
+
+
+def channel_stats_put(channel: str, members: int) -> None:
+    _call("SELECT channel_stats_put(%s, %s)", (channel, members))
+
+
+def channel_stats_list(channel: str, days: int = 30) -> list[dict]:
+    return _call("SELECT * FROM channel_stats_list(%s, %s)", (channel, days))

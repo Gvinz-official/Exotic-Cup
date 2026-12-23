@@ -23,3 +23,15 @@ def parse_post_ref(ref: str | None) -> tuple[str, int] | None:
         return None
     chat, _, mid = ref.rpartition(":")
     return (chat, int(mid)) if chat and mid.isdigit() else None
+
+
+def channel_summary(history: list[dict], members_now: int | None, today) -> dict:
+    """Подписчики сейчас и прирост: за день — к вчерашней записи, за неделю — к самой ранней за 7 дней."""
+    from datetime import timedelta
+    past = [h for h in history if h["day"] < today]
+    yesterday = next((h["members"] for h in reversed(past) if h["day"] == today - timedelta(days=1)), None)
+    week_ago = next((h["members"] for h in past if h["day"] >= today - timedelta(days=7)), None)
+    return {"members": members_now,
+            "day": members_now - yesterday if members_now is not None and yesterday is not None else None,
+            "week": members_now - week_ago if members_now is not None and week_ago is not None else None,
+            "history": [{"day": h["day"].strftime("%d.%m"), "members": h["members"]} for h in history]}

@@ -107,6 +107,12 @@ def post_message(bot_token: str, chat_id, text: str) -> int | None:
     return res["result"]["message_id"]
 
 
+def member_count(bot_token: str, channel: str) -> int | None:
+    """Число подписчиков канала (getChatMemberCount); None, если Telegram не ответил."""
+    res = _api(bot_token, "getChatMemberCount", {"chat_id": channel})
+    return res["result"] if res.get("ok") and isinstance(res.get("result"), int) else None
+
+
 def delete_message(bot_token: str, chat_id, message_id: int) -> bool:
     res = _api(bot_token, "deleteMessage", {"chat_id": chat_id, "message_id": message_id})
     if not res.get("ok"):

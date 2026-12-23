@@ -74,11 +74,28 @@ async def bootstrap_owner() -> None:
             await asyncio.sleep(60)
 
 
+async def channel_stats_loop() -> None:
+    """Раз в сутки (23:50 по Ташкенту) записываем число подписчиков канала результатов — для графика роста."""
+    while True:
+        at = backup.next_run(datetime.now(timezone.utc), hour=23).replace(minute=50)
+        await asyncio.sleep(max(1.0, (at - datetime.now(timezone.utc)).total_seconds()))
+        try:
+            channel = await asyncio.to_thread(lambda: db.get_settings()["post_channel"])
+            if channel:
+                members = await asyncio.to_thread(notify.member_count, BOT_TOKEN, channel)
+                if members is not None:
+                    await asyncio.to_thread(db.channel_stats_put, channel, members)
+        except Exception:
+            log.exception("Не удалось записать статистику канала")
+        await asyncio.sleep(120)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     tasks = [asyncio.create_task(keepalive.run(os.getenv("RENDER_EXTERNAL_URL"),
                                                int(os.getenv("KEEPALIVE_SECONDS", "600"))))]
     tasks.append(asyncio.create_task(notifier.run()))
+    tasks.append(asyncio.create_task(channel_stats_loop()))
     tasks.append(asyncio.create_task(backup.run(
         db, lambda chat, name, data, caption: notify.send_document(BOT_TOKEN, chat, name, data, caption),
         ADMIN_CHAT_IDS, int(os.getenv("BACKUP_HOUR", "4")))))
@@ -403,7 +420,8 @@ if ADMIN_PATH:
                                            lambda tg_id, text, markup=None: notify.send_text(BOT_TOKEN, tg_id, text, markup),
                                            lambda ch, text: notify.post_message(BOT_TOKEN, ch, text),
                                            lambda chat, mid: notify.delete_message(BOT_TOKEN, chat, mid),
-                                           lambda ch: notify.bot_post_problem(BOT_TOKEN, ch)))
+                                           lambda ch: notify.bot_post_problem(BOT_TOKEN, ch),
+                                           lambda ch: notify.member_count(BOT_TOKEN, ch)))
 
 
 @app.post("/tg/webhook")

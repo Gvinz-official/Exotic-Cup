@@ -61,6 +61,17 @@ def handler(route, request):
             {"title": "Финал", "matches": [{"id": 3, "no": 3, "a": None, "b": {"id": 13, "name": "Ice Kings"}, "winner": None, "bye": False,
                  "technical": False, "starts": None, "starts_input": "", "lobby": {"code": None, "referee": None, "at": None, "at_input": ""},
                  "delivery": {"time": None, "reminder": None, "lobby": None, "result": None}}]}]})
+    if path == "/panel-test/api/channel" or (path.startswith("/panel-test/api/matches/") and path.endswith("publish")):
+        if request.method == "POST":
+            POSTS.append((path, json.loads(request.post_data or "null")))
+        return route.fulfill(json={"channel": "@ExoticMLBB", "problem": None,
+            "stats": {"members": 1250, "day": 14, "week": 96, "posted": 1, "played": 2,
+                      "history": [{"day": f"{d:02d}.12", "members": 1150 + d * 5} for d in range(4, 24)]},
+            "results": [{"id": 2, "no": 2, "round": "Полуфинал", "a": "Snow Owls", "b": "Ice <b>Kings</b>", "winner": "Ice <b>Kings</b>",
+                         "score": [1, 2], "technical": False, "posted": True},
+                        {"id": 4, "no": 4, "round": "Полуфинал", "a": "Dawn Breakers", "b": "Frost Wolves", "winner": "Dawn Breakers",
+                         "score": [2, 0], "technical": False, "posted": False}],
+            "preview": "⚔️ EXOTIC CUP — РЕЗУЛЬТАТ МАТЧА\n🏆 Матч завершён!\n🔥 Команда 1 2 : 1 Команда 2"})
     if path == "/panel-test/api/settings":
         if request.method == "POST":
             POSTS.append((path, json.loads(request.post_data or "null")))
@@ -276,8 +287,24 @@ with sync_playwright() as pw:
     pg.click("#mdOk")
     pg.wait_for_timeout(300)
     assert POSTS[-1] == ("/panel-test/api/matches/1/message", {"text": "Ждём в лобби"}), POSTS[-1]
+    pg.click('[data-tab="channel"]')
+    pg.wait_for_timeout(400)
+    assert pg.inner_text("#chMembers") == "1250" and pg.inner_text("#chDay") == "+14" and pg.inner_text("#chPosted") == "1 из 2"
+    assert "Ice <b>Kings</b>" in pg.inner_text("#chResults") and pg.query_selector("#chResults b b") is None, "results xss"
+    assert len(pg.query_selector_all("#chChart .bar")) == 20 and "Бот может публиковать" in pg.inner_text("#chStatus")
+    pg.screenshot(path=OUT / "17-channel.png", full_page=True)
+    pg.click('#chResults .mini-btn:text-is("Опубликовать")')
+    pg.wait_for_timeout(300)
+    assert POSTS[-1][0] == "/panel-test/api/matches/4/publish", POSTS[-1]
+    pg.fill("#annText", "Плей-офф в 20:00")
+    pg.click("#annForm .btn")
+    pg.wait_for_timeout(200)
+    pg.click("#okBtn")
+    pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/channel/announce", {"text": "Плей-офф в 20:00"}), POSTS[-1]
     pg.click('[data-tab="settings"]')
     pg.wait_for_timeout(300)
+    assert pg.query_selector("#sPost") is None, "post channel field moved to Канал tab"
     assert pg.is_visible("#resetBtn"), "owner sees finish tournament"
     pg.screenshot(path=OUT / "7d-settings.png", full_page=True)
     pg.click("#resetBtn")

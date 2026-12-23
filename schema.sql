@@ -1146,3 +1146,33 @@ $$;
 
 REVOKE ALL ON FUNCTION match_score(bigint, int, int), match_post_set(bigint, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION match_score(bigint, int, int), match_post_set(bigint, text) TO exotic_app;
+
+-- =====================================================================
+-- Статистика канала: число подписчиков по дням (Bot API не отдаёт просмотры).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS channel_stats (
+    day     date NOT NULL,
+    channel text NOT NULL,
+    members int  NOT NULL CHECK (members >= 0),
+    PRIMARY KEY (channel, day)
+);
+REVOKE ALL ON channel_stats FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION channel_stats_put(p_channel text, p_members int) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    INSERT INTO channel_stats (day, channel, members)
+    VALUES ((now() AT TIME ZONE 'Asia/Tashkent')::date, left(p_channel, 64), GREATEST(p_members, 0))
+    ON CONFLICT (channel, day) DO UPDATE SET members = EXCLUDED.members;
+$$;
+
+CREATE OR REPLACE FUNCTION channel_stats_list(p_channel text, p_days int)
+RETURNS TABLE (day date, members int)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT s.day, s.members FROM channel_stats s
+    WHERE s.channel = p_channel
+      AND s.day > (now() AT TIME ZONE 'Asia/Tashkent')::date - LEAST(GREATEST(p_days, 1), 365)
+    ORDER BY s.day;
+$$;
+
+REVOKE ALL ON FUNCTION channel_stats_put(text, int), channel_stats_list(text, int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION channel_stats_put(text, int), channel_stats_list(text, int) TO exotic_app;
