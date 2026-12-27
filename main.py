@@ -28,6 +28,7 @@ from notifier import Notifier  # noqa: E402
 from roster import clashes, clean_text, validate_roster  # noqa: E402
 import captain  # noqa: E402
 from i18n import t as tr  # noqa: E402
+from uploads import decode_shots, report_caption  # noqa: E402
 import backup  # noqa: E402
 import time as _time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
@@ -111,7 +112,9 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(BodyLimit, limit=64 * 1024, big={"/api/bracket/image": 1_500_000})
+app.add_middleware(BodyLimit, limit=64 * 1024, big={"/api/bracket/image": 1_500_000, "/api/report": 4_500_000,
+                                                     "/api/channel/announce": 12_000_000, "/api/broadcast": 12_000_000,
+                                                     "/message": 12_000_000})
 status_cache = TTLCache(10)
 bracket_cache = TTLCache(15)
 settings_cache = TTLCache(30)
@@ -281,6 +284,56 @@ def api_roster_request(data: RosterRequestIn, bg: BackgroundTasks):
     name = db.roster_request_put(tg_id, note)
     bg.add_task(notify_admin, f"✏️ Запрос замены от «{name}»:\n{note}\n\nРешение — в панели, раздел «Команды».")
     return {"ok": True}
+
+
+# ---------- Заявки капитанов: результат матча и апелляция ----------
+class ReportIn(BaseModel):
+    init_data: str
+    kind: Literal["result", "appeal"]
+    match_id: int = Field(ge=1, le=2**62)
+    my: int | None = Field(default=None, ge=0, le=4)
+    op: int | None = Field(default=None, ge=0, le=4)
+    note: str = Field(default="", max_length=1000)
+    shots: list[str] = Field(default_factory=list, max_length=3)
+
+
+report_limiter = captain.PhotoLimiter(limit=6, window=600)
+
+
+def send_report(caption: str, shots: list[bytes]) -> None:
+    """Заявка в чаты админов: скрины с подписью на первом, без скринов — текстом."""
+    for chat in ADMIN_CHAT_IDS:
+        if not shots:
+            notify.send(BOT_TOKEN, [chat], caption)
+            continue
+        for i, data in enumerate(shots):
+            notify.send_file(BOT_TOKEN, chat, {"data": data, "name": f"proof-{i + 1}.jpg", "photo": True},
+                             caption if i == 0 else "")
+
+
+@app.post("/api/report")
+def api_report(data: ReportIn, bg: BackgroundTasks):
+    """Капитан отправляет результат своего матча или апелляцию; решение принимает админ в панели."""
+    try:
+        user = verify_init_data(data.init_data, BOT_TOKEN)
+    except ValueError as exc:
+        raise HTTPException(403, str(exc))
+    tg_id = int(user["id"])
+    try:
+        shots = decode_shots(data.shots)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if not report_limiter.allow(tg_id, _time.monotonic()):
+        raise HTTPException(429, "Слишком много заявок подряд. Подождите несколько минут.")
+    team = db.team_by_tg(tg_id)
+    if not team:
+        raise HTTPException(403, "Отправлять может только капитан зарегистрированной команды")
+    note = " ".join(data.note.split()) if data.kind == "result" else data.note.strip()
+    res = db.report_put(tg_id, data.kind, data.match_id, data.my, data.op, note, len(shots))
+    info = captain.match_info(db.bracket_rows(), data.match_id, team["id"])
+    caption = report_caption(data.kind, team["team_name"], user.get("username"), info, data.my, data.op, note)
+    bg.add_task(send_report, caption, shots)
+    return {"ok": True, "replaced": res["replaced"]}
 
 
 # ---------- Бот: чек-ин и скрины результатов ----------
@@ -456,7 +509,8 @@ if ADMIN_PATH:
                                            lambda chat, mid: notify.delete_message(BOT_TOKEN, chat, mid),
                                            lambda ch: notify.bot_post_problem(BOT_TOKEN, ch),
                                            lambda ch: notify.member_count(BOT_TOKEN, ch),
-                                           lambda ch, png, caption: notify.upload_photo(BOT_TOKEN, ch, png, caption)))
+                                           lambda ch, png, caption: notify.upload_photo(BOT_TOKEN, ch, png, caption),
+                                           lambda chat, file, caption: notify.send_file(BOT_TOKEN, chat, file, caption)))
 
 
 @app.post("/tg/webhook")

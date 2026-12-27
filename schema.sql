@@ -1283,3 +1283,99 @@ $$;
 
 REVOKE ALL ON FUNCTION team_set_lang(bigint, text), get_texts(), archive_list(), archive_get(bigint), lang_of(bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION team_set_lang(bigint, text), get_texts(), archive_list(), archive_get(bigint), lang_of(bigint) TO exotic_app;
+
+-- ---------- Заявки капитанов: результат матча и апелляции ----------
+CREATE TABLE IF NOT EXISTS captain_reports (
+    id         bigserial PRIMARY KEY,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    team_id    bigint NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    match_id   bigint REFERENCES matches(id) ON DELETE SET NULL,
+    kind       text NOT NULL CHECK (kind IN ('result', 'appeal')),
+    score_my   int,
+    score_op   int,
+    note       text NOT NULL DEFAULT '' CHECK (char_length(note) <= 1000),
+    files      int NOT NULL DEFAULT 0,
+    status     text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'rejected')),
+    closed_at  timestamptz
+);
+REVOKE ALL ON captain_reports FROM PUBLIC;
+REVOKE ALL ON SEQUENCE captain_reports_id_seq FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION report_put(p_tg bigint, p_kind text, p_match bigint, p_my int, p_op int,
+                                      p_note text, p_files int)
+RETURNS TABLE (id bigint, team_name text, replaced boolean)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE t teams; m matches; v_note text := btrim(COALESCE(p_note, '')); v_id bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(4242);
+    SELECT * INTO t FROM teams WHERE tg_id = p_tg;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Отправлять может только капитан зарегистрированной команды' USING ERRCODE = 'EC005';
+    END IF;
+    IF p_kind NOT IN ('result', 'appeal') THEN
+        RAISE EXCEPTION 'Неизвестный тип заявки' USING ERRCODE = 'EC004';
+    END IF;
+    SELECT * INTO m FROM matches WHERE matches.id = p_match;
+    IF NOT FOUND OR t.id NOT IN (COALESCE(m.team_a, 0), COALESCE(m.team_b, 0)) THEN
+        RAISE EXCEPTION 'Это не ваш матч' USING ERRCODE = 'EC042';
+    END IF;
+    IF p_kind = 'result' THEN
+        IF m.winner IS NOT NULL OR m.team_a IS NULL OR m.team_b IS NULL THEN
+            RAISE EXCEPTION 'Результат этого матча уже отмечен или соперник ещё не известен' USING ERRCODE = 'EC044';
+        END IF;
+        IF p_my IS NULL OR p_op IS NULL OR p_my NOT BETWEEN 0 AND 4 OR p_op NOT BETWEEN 0 AND 4 OR p_my = p_op THEN
+            RAISE EXCEPTION 'Счёт от 0 до 4, ничьей быть не может' USING ERRCODE = 'EC038';
+        END IF;
+        IF char_length(v_note) > 300 THEN
+            RAISE EXCEPTION 'Комментарий — до 300 символов' USING ERRCODE = 'EC004';
+        END IF;
+        UPDATE captain_reports r SET score_my = p_my, score_op = p_op, note = v_note,
+               files = GREATEST(p_files, 0), created_at = now()
+        WHERE r.team_id = t.id AND r.match_id = p_match AND r.kind = 'result' AND r.status = 'open'
+        RETURNING r.id INTO v_id;
+        IF v_id IS NOT NULL THEN
+            RETURN QUERY SELECT v_id, t.team_name, true;
+            RETURN;
+        END IF;
+    ELSE
+        IF char_length(v_note) NOT BETWEEN 10 AND 1000 THEN
+            RAISE EXCEPTION 'Опишите проблему: от 10 до 1000 символов' USING ERRCODE = 'EC004';
+        END IF;
+        IF (SELECT count(*) FROM captain_reports r WHERE r.team_id = t.id AND r.kind = 'appeal' AND r.status = 'open') >= 3 THEN
+            RAISE EXCEPTION 'У команды уже 3 открытые апелляции — дождитесь решения' USING ERRCODE = 'EC043';
+        END IF;
+        p_my := NULL; p_op := NULL;
+    END IF;
+    INSERT INTO captain_reports (team_id, match_id, kind, score_my, score_op, note, files)
+    VALUES (t.id, p_match, p_kind, p_my, p_op, v_note, GREATEST(p_files, 0)) RETURNING captain_reports.id INTO v_id;
+    RETURN QUERY SELECT v_id, t.team_name, false;
+END $$;
+
+CREATE OR REPLACE FUNCTION report_list()
+RETURNS TABLE (id bigint, created text, kind text, team_id bigint, team_name text, match_id bigint,
+               score_my int, score_op int, note text, files int)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT r.id, to_char(r.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM HH24:MI'), r.kind, r.team_id, t.team_name,
+           r.match_id, r.score_my, r.score_op, r.note, r.files
+    FROM captain_reports r JOIN teams t ON t.id = r.team_id
+    WHERE r.status = 'open' ORDER BY r.id;
+$$;
+
+CREATE OR REPLACE FUNCTION report_close(p_id bigint, p_status text)
+RETURNS TABLE (tg_id bigint, team_name text, kind text, lang text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF p_status NOT IN ('done', 'rejected') THEN
+        RAISE EXCEPTION 'Неизвестное решение' USING ERRCODE = 'EC004';
+    END IF;
+    RETURN QUERY
+    UPDATE captain_reports r SET status = p_status, closed_at = now()
+    FROM teams t WHERE r.id = p_id AND r.status = 'open' AND t.id = r.team_id
+    RETURNING t.tg_id, t.team_name, r.kind, t.lang;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Заявка уже рассмотрена' USING ERRCODE = 'EC005';
+    END IF;
+END $$;
+
+REVOKE ALL ON FUNCTION report_put(bigint, text, bigint, int, int, text, int), report_list(), report_close(bigint, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION report_put(bigint, text, bigint, int, int, text, int), report_list(), report_close(bigint, text) TO exotic_app;

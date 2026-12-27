@@ -117,3 +117,35 @@ def test_third_place_statuses():
     assert my_match(rows, 1, NOW)["status"] == "second"
     assert my_match(rows, 3, NOW)["status"] == "third"
     assert my_match(rows, 2, NOW)["status"] == "lost"
+
+
+def test_match_ids_for_result_and_appeal():
+    rows = [row(1, 1, 0, 1, 2, winner=1), row(2, 1, 1, 3, 4), row(3, 2, 0, 1, None)]
+    m = my_match(rows, 1, NOW)
+    assert m["id"] == 3 and m["last"] == {"id": 1, "no": 1, "opponent": "Bravo"}
+    up = my_match(rows, 3, NOW)
+    assert up["id"] == 2 and up["status"] == "upcoming" and up["last"] is None
+    lost = my_match(rows, 2, NOW)
+    assert lost["id"] == 1 and lost["last"] == {"id": 1, "no": 1, "opponent": "Alpha"}
+
+
+def test_match_info():
+    from captain import match_info
+    rows = [row(1, 1, 0, 1, 2, winner=1), row(2, 1, 1, 3, 4), row(3, 2, 0, 1, None)]
+    assert match_info(rows, 2, 4) == {"no": 2, "round": "Полуфинал", "opponent": "Charlie", "side": "b"}
+    assert match_info(rows, 2, 3)["side"] == "a" and match_info(rows, 99, 1) is None
+
+
+def test_deliver_with_file_uploads_once_then_reuses_file_id():
+    from captain import deliver_with_file
+    sent = []
+    send_text = lambda tg, text: sent.append(("text", tg, text)) or True
+    def send_file(tg, f, cap):
+        sent.append(("file", tg, "file_id" in f, cap))
+        return None if tg == 3 else {"message_id": 1, "file_id": "F1"}
+    f = {"data": b"x", "name": "a.png", "photo": True}
+    ok, fail = deliver_with_file(send_text, send_file, [(1, "short"), (2, "x" * 1500), (3, "hi")], f, sleep=lambda s: None)
+    assert (ok, fail) == (2, 1)
+    assert sent[0] == ("file", 1, False, "short")
+    assert sent[1] == ("text", 2, "x" * 1500) and sent[2] == ("file", 2, True, "")
+    assert sent[3] == ("file", 3, True, "hi")

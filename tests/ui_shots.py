@@ -92,6 +92,18 @@ def handler(route, request):
                                    "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV", "post_channel": "@ExoticMLBB"})
     if path == "/panel-test/api/me":
         return route.fulfill(json=STATE["me"])
+    if path == "/api/report":
+        body = json.loads(request.post_data or "null")
+        POSTS.append((path, {**body, "shots": [x[:23] for x in body.get("shots", [])]}))
+        return route.fulfill(json={"ok": True, "replaced": False})
+    if path == "/panel-test/api/reports":
+        return route.fulfill(json=STATE.get("reports", []))
+    if path.startswith("/panel-test/api/reports/"):
+        POSTS.append((path, json.loads(request.post_data or "null")))
+        STATE["reports"] = []
+        if path.endswith("/accept"):
+            return route.fulfill(json={"reports": [], "bracket": {"state": "locked", "champion": None, "rounds": []}})
+        return route.fulfill(json=[])
     if path == "/panel-test/api/texts":
         if request.method == "POST":
             POSTS.append((path, json.loads(request.post_data or "null")))
@@ -272,7 +284,7 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "5-closed.png")
 
-    MY = {**TEAMS[0], "match": {"no": 1, "round": "Полуфинал", "status": "upcoming", "opponent": "<b>Frost</b> Wolves",
+    MY = {**TEAMS[0], "match": {"id": 1, "last": None, "no": 1, "round": "Полуфинал", "status": "upcoming", "opponent": "<b>Frost</b> Wolves",
                                 "starts": "25 декабря, 19:00", "lobby": "325554", "referee": "Ravil"},
           "checkin": {"open": True, "done": None}, "request": None}
     STATE["status"] = {"taken": 5, "max_teams": 32, "open": False, "registration_open": False, "bracket_state": "locked", "my_team": MY}
@@ -291,6 +303,37 @@ with sync_playwright() as pw:
     pg.click('.lang-switch [data-lang="ru"]')
     pg.wait_for_timeout(150)
     assert "Ваш матч" in pg.inner_text("#matchCard")
+    # результат матча от капитана
+    pg.click('#matchCard button:has-text("Отправить результат")')
+    pg.wait_for_timeout(150)
+    assert pg.is_visible("#viewReport") and "<b>Frost</b> Wolves" in pg.inner_text("#repThem")
+    pg.click("#repSubmit"); pg.wait_for_timeout(100)
+    assert "ничейным" in pg.inner_text("#toast")
+    pg.click('[data-step="my:1"]'); pg.click('[data-step="my:1"]'); pg.click('[data-step="op:1"]')
+    pg.click("#repSubmit"); pg.wait_for_timeout(100)
+    assert "скриншот" in pg.inner_text("#toast")
+    import base64 as _b, struct, zlib
+    def _png(w, h):
+        raw = b"".join(b"\x00" + b"\x80\x40\x20" * w for _ in range(h))
+        ch = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+        return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+    pg.set_input_files("#repFile", files=[{"name": "win.png", "mimeType": "image/png", "buffer": _png(40, 30)}])
+    pg.wait_for_timeout(400)
+    assert len(pg.query_selector_all("#repShots .shot")) == 1
+    pg.screenshot(path=OUT / "6e-report-result.png", full_page=True)
+    pg.click("#repSubmit"); pg.wait_for_timeout(400)
+    assert POSTS[-1][0] == "/api/report" and POSTS[-1][1]["kind"] == "result" and POSTS[-1][1]["my"] == 2 and POSTS[-1][1]["op"] == 1, POSTS[-1]
+    assert POSTS[-1][1]["shots"] == ["data:image/jpeg;base64,"] and POSTS[-1][1]["match_id"] == 1
+    # апелляция
+    pg.click('#matchCard button:has-text("апелляцию")')
+    pg.wait_for_timeout(150)
+    assert pg.is_hidden("#repScore") and "30 минут" in pg.inner_text("#repHint")
+    pg.fill("#repNote", "коротко"); pg.click("#repSubmit"); pg.wait_for_timeout(100)
+    assert "10 символов" in pg.inner_text("#toast")
+    pg.fill("#repNote", "Соперник играл с чужого аккаунта во второй игре")
+    pg.screenshot(path=OUT / "6f-report-appeal.png", full_page=True)
+    pg.click("#repSubmit"); pg.wait_for_timeout(400)
+    assert POSTS[-1][1]["kind"] == "appeal" and "чужого" in POSTS[-1][1]["note"] and "my" not in POSTS[-1][1], POSTS[-1]
     pg.click("#checkinBtn")
     pg.wait_for_timeout(300)
     assert POSTS[-1][0] == "/api/checkin"
@@ -333,9 +376,25 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(500)
     pg.screenshot(path=OUT / "7a-dashboard.png", full_page=True)
     assert pg.query_selector("#recent img") is None, "dashboard xss"
+    STATE["reports"] = [
+        {"id": 7, "created": "27.12 18:00", "kind": "result", "team_id": 10, "team_name": "Dawn Breakers", "match_id": 1,
+         "score_my": 2, "score_op": 0, "note": "", "files": 1, "no": 1, "round": "Полуфинал", "opponent": "Frost Wolves", "decided": False},
+        {"id": 8, "created": "27.12 18:05", "kind": "appeal", "team_id": 11, "team_name": "Frost Wolves", "match_id": 1,
+         "score_my": None, "score_op": None, "note": "Соперник <b>играл</b> с чужого аккаунта", "files": 2, "no": 1,
+         "round": "Полуфинал", "opponent": "Dawn Breakers", "decided": False}]
     pg.click('[data-tab="bracket"]')
-    pg.wait_for_timeout(300)
+    pg.wait_for_timeout(400)
+    assert pg.is_visible("#repBox") and "Dawn Breakers 2 : 0 Frost Wolves" in pg.inner_text("#repList")
+    assert "<b>играл</b>" in pg.inner_text("#repList") and pg.query_selector("#repList .rep-note b") is None, "report xss"
     pg.screenshot(path=OUT / "7b-admin-bracket.png", full_page=True)
+    reports_saved = list(STATE["reports"])
+    pg.click('#repList .mini-btn:text-is("Засчитать")'); pg.wait_for_timeout(200); pg.click("#okBtn"); pg.wait_for_timeout(300)
+    assert POSTS[-1][0] == "/panel-test/api/reports/7/accept", POSTS[-1]
+    STATE["reports"] = reports_saved[1:]
+    pg.click('[data-tab="home"]'); pg.wait_for_timeout(200); pg.click('[data-tab="bracket"]'); pg.wait_for_timeout(400)
+    pg.click('#repList .mini-btn:text-is("Отклонить")'); pg.wait_for_timeout(150)
+    pg.fill("#mdReply", "Нет доказательств"); pg.click("#mdOk"); pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/reports/8/close", {"status": "rejected", "reply": "Нет доказательств"}), POSTS[-1]
     assert "2" in pg.inner_text(".mscore >> nth=1"), "score shown"
     assert "Матч за 3-е место" in pg.inner_text("#bracket"), "third place column"
     assert pg.is_visible("#bImgTools")
@@ -373,7 +432,7 @@ with sync_playwright() as pw:
     pg.fill("#mdMsg", "Ждём в лобби")
     pg.click("#mdOk")
     pg.wait_for_timeout(300)
-    assert POSTS[-1] == ("/panel-test/api/matches/1/message", {"text": "Ждём в лобби"}), POSTS[-1]
+    assert POSTS[-1] == ("/panel-test/api/matches/1/message", {"text": "Ждём в лобби", "file": None}), POSTS[-1]
     pg.click('[data-tab="channel"]')
     pg.wait_for_timeout(400)
     assert pg.inner_text("#chMembers") == "1250" and pg.inner_text("#chDay") == "+14" and pg.inner_text("#chPosted") == "1 из 2"
@@ -391,7 +450,14 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(200)
     pg.click("#okBtn")
     pg.wait_for_timeout(300)
-    assert POSTS[-1] == ("/panel-test/api/channel/announce", {"text": "Плей-офф в 20:00"}), POSTS[-1]
+    assert POSTS[-1] == ("/panel-test/api/channel/announce", {"text": "Плей-офф в 20:00", "file": None}), POSTS[-1]
+    pg.set_input_files("#annFile", files=[{"name": "schedule.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 test"}])
+    assert "schedule.pdf" in pg.inner_text("#annFileName") and pg.is_visible("#annFileClear")
+    pg.click("#annForm .btn"); pg.wait_for_timeout(200)
+    assert "schedule.pdf" in pg.inner_text("#dlgText") if pg.query_selector("#dlgText") else True
+    pg.click("#okBtn"); pg.wait_for_timeout(300)
+    assert POSTS[-1][0] == "/panel-test/api/channel/announce" and POSTS[-1][1]["text"] == "" and POSTS[-1][1]["file"]["name"] == "schedule.pdf"
+    assert POSTS[-1][1]["file"]["data"].startswith("data:application/pdf;base64,"), POSTS[-1][1]["file"]["data"][:40]
     pg.click('[data-tab="settings"]')
     pg.wait_for_timeout(300)
     assert pg.query_selector("#sPost") is None, "post channel field moved to Канал tab"
@@ -454,7 +520,7 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(200)
     pg.click("#okBtn")
     pg.wait_for_timeout(300)
-    assert POSTS[-1] == ("/panel-test/api/broadcast", {"text": "Матчи переносятся на 20:00"}), POSTS[-1]
+    assert POSTS[-1] == ("/panel-test/api/broadcast", {"text": "Матчи переносятся на 20:00", "file": None}), POSTS[-1]
     pg.click('#reqList .mini-btn:text-is("Готово")')
     pg.wait_for_timeout(200)
     pg.click("#okBtn")

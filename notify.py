@@ -189,3 +189,40 @@ def upload_photo(bot_token: str, chat_id, data: bytes, caption: str = "") -> int
         log.warning("Telegram не принял картинку для %s: %s", chat_id, res.get("description"))
         return None
     return res["result"]["message_id"]
+
+
+def send_file(bot_token: str, chat_id, file: dict, caption: str = "") -> dict | None:
+    """Картинка (sendPhoto) или документ (sendDocument). file: {"data", "name", "photo"} или {"file_id", "photo"}
+    — второй вариант повторно шлёт уже загруженный файл без новой загрузки. Возвращает {message_id, file_id}."""
+    method, field = ("sendPhoto", "photo") if file.get("photo") else ("sendDocument", "document")
+    url = f"https://api.telegram.org/bot{bot_token}/{method}"
+    if file.get("file_id"):
+        req = urllib.request.Request(url, json.dumps({"chat_id": chat_id, field: file["file_id"],
+                                                      "caption": caption[:1024]}).encode(),
+                                     {"Content-Type": "application/json"})
+    else:
+        import secrets
+        boundary = "exotic" + secrets.token_hex(12)
+        name = re.sub(r'["\r\n]', "_", file.get("name") or "file")
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                 for k, v in (("chat_id", str(chat_id)), ("caption", caption[:1024]))]
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
+                     "Content-Type: application/octet-stream\r\n\r\n".encode() + file["data"] + b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        req = urllib.request.Request(url, b"".join(parts), {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            res = json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        try:
+            res = json.loads(exc.read().decode())
+        except Exception:
+            res = {"ok": False, "description": f"HTTP {exc.code}"}
+    except Exception as exc:
+        res = {"ok": False, "description": type(exc).__name__}
+    if not res.get("ok"):
+        log.warning("Telegram не принял файл для %s: %s", chat_id, res.get("description"))
+        return None
+    msg = res["result"]
+    fid = msg["photo"][-1]["file_id"] if msg.get("photo") else (msg.get("document") or msg.get("video") or {}).get("file_id")
+    return {"message_id": msg["message_id"], "file_id": fid}

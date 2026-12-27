@@ -149,6 +149,17 @@
   .img-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
   .ar-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(120,180,255,.14); }
   .ar-row:first-child { border-top: 0; }
+  .attach { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .attach-btn { cursor: pointer; }
+  .attach input:focus-visible + .attach-name, .attach-btn:focus-within { outline: 2px solid var(--gold-hi); }
+  .attach-name { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .rep-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 12px 0; border-top: 1px solid rgba(120,180,255,.14); }
+  .rep-row:first-child { border-top: 0; }
+  .rep-row .what { flex: 1 1 320px; }
+  .rep-row small { color: var(--muted); display: block; }
+  .rep-row .rep-note { white-space: pre-wrap; margin-top: 4px; }
+  .rep-kind { font: 800 11px var(--body); padding: 3px 8px; border-radius: 999px; background: rgba(232,181,74,.18); color: var(--gold-hi); }
+  .rep-kind.appeal { background: rgba(255,120,140,.18); color: #FFB3C0; }
   .ar-row .what { flex: 1 1 260px; }
   .ar-row small { color: var(--muted); display: block; }
   @media (max-width: 760px) { .grid2.tight, .prize-row { grid-template-columns: 1fr; } }
@@ -283,6 +294,11 @@
 
   <!-- Сетка -->
   <div id="tab-bracket" class="hidden">
+    <section class="frame hidden" id="repBox">
+      <h2 class="gold-text">Заявки капитанов</h2>
+      <p class="note" style="margin:0 0 8px">Результаты и апелляции от капитанов. Скриншоты бот уже переслал в чат админов.</p>
+      <div id="repList"></div>
+    </section>
     <section class="frame">
       <div class="btools">
         <span class="badge-state" id="bState">—</span>
@@ -329,10 +345,11 @@
       <section class="frame">
         <h2 class="gold-text">Сообщение капитанам</h2>
         <form id="bcForm" class="stack">
-          <div><label for="bcText">Текст</label><textarea id="bcText" maxlength="2000" required placeholder="Например: матчи 1/8 переносятся на 20:00"></textarea></div>
+          <div><label for="bcText">Текст</label><textarea id="bcText" maxlength="2000" placeholder="Например: матчи 1/8 переносятся на 20:00"></textarea></div>
+          <div class="attach"><label class="mini-btn attach-btn" for="bcFile">📎 Прикрепить файл</label><input type="file" id="bcFile" class="sr-only"><span class="attach-name" id="bcFileName"></span><button type="button" class="mini-btn hidden" id="bcFileClear">Убрать</button></div>
           <button class="btn" type="submit">Отправить всем капитанам</button>
         </form>
-        <p class="note">Бот отправит текст каждому капитану. Сколько дошло — появится в журнале.</p>
+        <p class="note">Бот отправит текст и файл каждому капитану. Картинки уходят как фото, остальное — документом, до 8 МБ. Сколько дошло — появится в журнале.</p>
       </section>
       <section class="frame">
         <h2 class="gold-text">Чек-ин</h2>
@@ -517,6 +534,7 @@
         <h2 class="gold-text">Объявление в канал</h2>
         <form id="annForm" class="stack">
           <div><label for="annText">Текст</label><textarea id="annText" maxlength="3500" placeholder="Например: плей-офф стартует сегодня в 20:00"></textarea></div>
+          <div class="attach"><label class="mini-btn attach-btn" for="annFile">📎 Прикрепить файл</label><input type="file" id="annFile" class="sr-only"><span class="attach-name" id="annFileName"></span><button type="button" class="mini-btn hidden" id="annFileClear">Убрать</button></div>
           <button class="btn" type="submit">Опубликовать в канале</button>
         </form>
       </section>
@@ -957,11 +975,39 @@
     });
     if (!b.rounds.length) box.append(el("p", "note", "Сетки пока нет."));
   }
+  // ---------- вложения ----------
+  const MAX_FILE = 8 * 1024 * 1024;
+  function readFile(input) {
+    const f = input.files && input.files[0];
+    if (!f) return Promise.resolve(null);
+    if (f.size > MAX_FILE) return Promise.reject(new Error("Файл больше 8 МБ"));
+    return new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => resolve({ name: f.name, data: String(rd.result).replace(/^data:;base64,/, "data:application/octet-stream;base64,") });
+      rd.onerror = () => reject(new Error("Не удалось прочитать файл"));
+      rd.readAsDataURL(f);
+    });
+  }
+  function bindAttach(id) {
+    const input = $(id), name = $(id + "Name"), clear = $(id + "Clear");
+    const show = () => {
+      const f = input.files && input.files[0];
+      name.textContent = f ? `${f.name} · ${(f.size / 1024 / 1024).toFixed(1)} МБ${f.size > MAX_FILE ? " — больше 8 МБ" : ""}` : "";
+      name.classList.toggle("warn-txt", !!f && f.size > MAX_FILE);
+      clear.classList.toggle("hidden", !f);
+    };
+    input.addEventListener("change", show);
+    clear.addEventListener("click", () => { input.value = ""; show(); });
+    return () => { input.value = ""; show(); };
+  }
+  const clearBcFile = bindAttach("bcFile"), clearAnnFile = bindAttach("annFile");
+  const fileLine = (input) => input.files && input.files[0] ? `\n📎 ${input.files[0].name}` : "";
   bindForm("bcForm", async () => {
-    const text = $("bcText").value.trim();
-    if (!text) throw new Error("Напишите текст сообщения");
-    await new Promise((resolve, reject) => ask("Отправить всем капитанам?", text.length > 160 ? text.slice(0, 160) + "…" : text, "Отправить", async () => {
-      try { const j = await send("/broadcast", "POST", { text }); $("bcText").value = ""; toast(`Отправляем ${j.queued} капитанам`, true); resolve(); } catch (e) { reject(e); }
+    const text = $("bcText").value.trim(), file = await readFile($("bcFile"));
+    if (!text && !file) throw new Error("Напишите текст или прикрепите файл");
+    const preview = (text.length > 160 ? text.slice(0, 160) + "…" : text) + fileLine($("bcFile"));
+    await new Promise((resolve, reject) => ask("Отправить всем капитанам?", preview, "Отправить", async () => {
+      try { const j = await send("/broadcast", "POST", { text, file }); $("bcText").value = ""; clearBcFile(); toast(`Отправляем ${j.queued} капитанам`, true); resolve(); } catch (e) { reject(e); }
     }));
   });
   $("ciStart").addEventListener("click", () => ask(checkinOpen || teams.some((t) => t.checked_in) ? "Открыть чек-ин заново?" : "Открыть чек-ин?",
@@ -1042,10 +1088,11 @@
     toast("Канал сохранён", true);
   });
   bindForm("annForm", async () => {
-    const text = $("annText").value.trim();
-    if (!text) throw new Error("Напишите текст объявления");
-    await new Promise((resolve, reject) => ask("Опубликовать в канале?", text.length > 160 ? text.slice(0, 160) + "…" : text, "Опубликовать", async () => {
-      try { await send("/channel/announce", "POST", { text }); $("annText").value = ""; toast("Объявление опубликовано", true); resolve(); } catch (e) { reject(e); }
+    const text = $("annText").value.trim(), file = await readFile($("annFile"));
+    if (!text && !file) throw new Error("Напишите текст объявления или прикрепите файл");
+    const preview = (text.length > 160 ? text.slice(0, 160) + "…" : text) + fileLine($("annFile"));
+    await new Promise((resolve, reject) => ask("Опубликовать в канале?", preview, "Опубликовать", async () => {
+      try { await send("/channel/announce", "POST", { text, file }); $("annText").value = ""; clearAnnFile(); toast("Объявление опубликовано", true); resolve(); } catch (e) { reject(e); }
     }));
   });
   function applyStreamer(on) {
@@ -1307,8 +1354,13 @@
   }
   function matchMessageDialog(m) {
     openMatchDialog(`Матч #${m.no}: сообщение командам`, `${vs(m)}. Бот отправит текст обоим капитанам.`,
-      [field("mdMsg", "Текст", "text", "", { required: true, maxLength: 1000, autocomplete: "off", placeholder: "Например: ждём вас в лобби, 5 минут до техпоражения" })],
-      async () => { await send(`/matches/${m.id}/message`, "POST", { text: $("mdMsg").value }); toast("Сообщение отправлено обоим капитанам", true); });
+      [field("mdMsg", "Текст", "text", "", { maxLength: 1000, autocomplete: "off", placeholder: "Например: ждём вас в лобби, 5 минут до техпоражения" }),
+       field("mdFile", "Файл (необязательно, до 8 МБ)", "file", "")],
+      async () => {
+        const text = $("mdMsg").value.trim(), file = await readFile($("mdFile"));
+        if (!text && !file) throw new Error("Напишите текст или прикрепите файл");
+        await send(`/matches/${m.id}/message`, "POST", { text, file }); toast("Сообщение отправлено обоим капитанам", true);
+      });
   }
   function roundDialog(roundNo, title) {
     openMatchDialog(`${title}: время всех матчей`,
@@ -1343,7 +1395,38 @@
     return el("span", c, `${label}: ${t}`);
   }
 
-  async function loadBracket() { try { renderBracket(await api("/bracket")); } catch (e) { toast(e.message); } }
+  async function loadBracket() {
+    try { renderBracket(await api("/bracket")); } catch (e) { toast(e.message); }
+    loadReports();
+  }
+  // ---------- заявки капитанов ----------
+  function renderReports(list) {
+    $("repBox").classList.toggle("hidden", !list.length);
+    $("repList").replaceChildren(...list.map((rp) => {
+      const row = el("div", "rep-row"), what = el("div", "what");
+      const appeal = rp.kind === "appeal";
+      const head = el("div"); head.append(el("span", "rep-kind" + (appeal ? " appeal" : ""), appeal ? "Апелляция" : "Результат"), " ",
+                                          el("b", null, appeal ? rp.team_name : `${rp.team_name} ${rp.score_my} : ${rp.score_op} ${rp.opponent || "—"}`));
+      what.append(head, el("small", null, `${rp.no ? `Матч #${rp.no} · ${rp.round}` : "Матч не найден"}${appeal && rp.opponent ? ` · против ${rp.opponent}` : ""} · ${rp.created} · скриншотов: ${rp.files}`));
+      if (rp.note) what.append(el("div", "rep-note sens", rp.note));
+      row.append(what);
+      const closeDlg = (status, title) => openMatchDialog(title, `${rp.team_name}: бот сообщит капитану решение.`,
+        [field("mdReply", "Ответ капитану (необязательно)", "text", "", { maxLength: 500, autocomplete: "off" })],
+        async () => { renderReports(await send(`/reports/${rp.id}/close`, "POST", { status, reply: $("mdReply").value })); toast("Капитан получит ответ", true); });
+      if (!appeal) {
+        if (rp.decided) row.append(el("span", "warn-txt", "результат уже отмечен"));
+        else row.append(btn("Засчитать", null, () => ask("Засчитать результат?", `${rp.team_name} ${rp.score_my} : ${rp.score_op} ${rp.opponent}. Победитель пройдёт дальше${"\u00a0"}— как при обычной отметке.`, "Засчитать", async () => {
+          try { const j = await send(`/reports/${rp.id}/accept`, "POST"); renderReports(j.reports); renderBracket(j.bracket); toast("Результат засчитан", true); } catch (e) { toast(e.message); }
+        })));
+        row.append(btn("Отклонить", "danger", () => closeDlg("rejected", "Отклонить результат?")));
+      } else {
+        row.append(btn("Рассмотрено", null, () => closeDlg("done", "Апелляция рассмотрена")),
+                   btn("Отклонить", "danger", () => closeDlg("rejected", "Отклонить апелляцию?")));
+      }
+      return row;
+    }));
+  }
+  async function loadReports() { try { renderReports(await api("/reports")); } catch (e) { /* без заявок сетка всё равно работает */ } }
   $("bBuild").addEventListener("click", async () => {
     try { renderBracket(await send("/bracket/build", "POST")); toast("Сетка перемешана", true); } catch (e) { toast(e.message); }
   });

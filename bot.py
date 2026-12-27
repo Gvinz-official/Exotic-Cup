@@ -18,6 +18,7 @@ BOT_COMMANDS = [
     {"command": "start", "description": "Зарегистрировать команду"},
     {"command": "rules", "description": "Правила турнира"},
     {"command": "checkin", "description": "Отметиться на чек-ине"},
+    {"command": "complaint", "description": "Как подать апелляцию"},
 ]
 
 # Тексты ответов живут в i18n.py; русские копии оставлены для совместимости.
@@ -72,6 +73,8 @@ def handle_update(update: dict, webapp_url: str, rules: str | None = None,
     if cmd == "start":
         return {**reply, "text": t(lang, "start"), "reply_markup": {
             "inline_keyboard": [[{"text": t(lang, "start_button"), "web_app": {"url": webapp_url}}]]}}
+    if cmd in ("complaint", "appeal"):
+        return {**reply, "text": t(lang, "complaint_hint")}
     if cmd == "rules":
         custom = actions["rules"](lang) if "rules" in actions else None
         return {**reply, "text": custom or rules or t(lang, "rules_default")}

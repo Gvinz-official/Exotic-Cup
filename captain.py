@@ -25,7 +25,10 @@ def my_match(rows: list[dict], team_id: int, now: datetime) -> dict | None:
     active = [r for r in mine if r["winner"] is None]
     r = min(active, key=lambda x: x["round"]) if active else max(mine, key=lambda x: x["round"])
     opp_id, opp_name = _side(r, team_id)
-    out = {"no": numbers[r["id"]], "round": round_title(r["round"], total, r.get("slot", 0)), "opponent": opp_name,
+    played = [x for x in mine if x["winner"] is not None and x["team_a"] and x["team_b"]]
+    lp = max(played, key=lambda x: x["round"]) if played else None
+    last = {"id": lp["id"], "no": numbers[lp["id"]], "opponent": _side(lp, team_id)[1]} if lp else None
+    out = {"id": r["id"], "last": last, "no": numbers[r["id"]], "round": round_title(r["round"], total, r.get("slot", 0)), "opponent": opp_name,
            "starts": fmt_time(r["starts_at"]) if r.get("starts_at") else None, "lobby": None, "referee": None}
     if active:
         if opp_id is None:
@@ -111,3 +114,39 @@ def request_note(who: str, to: str, reason: str) -> str:
     return (f"Кого заменить: {clean(who, 1, 200, 'Кого заменить')}\n"
             f"На кого: {clean(to, 1, 200, 'На кого')}\n"
             f"Причина: {clean(reason, 3, 300, 'Причина')}")
+
+
+def match_info(rows: list[dict], match_id: int, team_id: int) -> dict | None:
+    """Номер, раунд, соперник и сторона (a/b) команды в матче — для подписи заявки и для «Засчитать»."""
+    r = next((x for x in rows if x["id"] == match_id), None)
+    if r is None or team_id not in (r["team_a"], r["team_b"]):
+        return None
+    total = max(x["round"] for x in rows)
+    no = sorted(rows, key=lambda x: (x["round"], x["slot"])).index(r) + 1
+    return {"no": no, "round": round_title(r["round"], total, r.get("slot", 0)), "opponent": _side(r, team_id)[1],
+            "side": "a" if r["team_a"] == team_id else "b"}
+
+
+def deliver_with_file(send_text, send_file, messages, file: dict, sleep=None, pause: float = 0.05) -> tuple[int, int]:
+    """Файл каждому адресату: грузим один раз, дальше шлём по file_id. Текст длиннее подписи (1024) — отдельным сообщением."""
+    import time
+    sleep = sleep or time.sleep
+    ok = fail = 0
+    current = file
+    for tg_id, text in messages:
+        try:
+            if len(text) > 1024:
+                send_text(tg_id, text)
+                res = send_file(tg_id, current, "")
+            else:
+                res = send_file(tg_id, current, text)
+        except Exception:
+            res = None
+        if res:
+            ok += 1
+            if res.get("file_id") and "file_id" not in current:
+                current = {"file_id": res["file_id"], "photo": file.get("photo")}
+        else:
+            fail += 1
+        sleep(pause)
+    return ok, fail

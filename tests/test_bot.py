@@ -107,3 +107,8 @@ def test_uzbek_checkin_button_and_lang_passed_to_actions():
     handle_update({"message": {**photo_msg()["message"], "from": {"id": 5, "language_code": "uz"}}}, URL,
                   actions=actions)
     assert calls == ["uz", "uz"]
+
+
+def test_complaint_command_points_to_app():
+    assert "Подать апелляцию" in handle_update(msg("/complaint"), URL)["text"]
+    assert "Apellyatsiya" in handle_update(uz_msg("/complaint"), URL)["text"]

@@ -14,7 +14,8 @@ log = logging.getLogger("exotic.db")
 _CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404, "EC006": 409, "EC007": 409, "EC008": 409, "EC038": 422,
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
-          "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422}
+          "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422,
+          "EC042": 409, "EC043": 409, "EC044": 409}
 
 
 class DbError(Exception):
@@ -346,3 +347,17 @@ def archive_get(archive_id: int) -> dict | None:
 
 def lang_of(tg_id: int) -> str:
     return _call("SELECT lang_of(%s) AS lang", (tg_id,))[0]["lang"]
+
+
+# ---------- заявки капитанов ----------
+
+def report_put(tg_id: int, kind: str, match_id: int, my: int | None, op: int | None, note: str, files: int) -> dict:
+    return _call("SELECT * FROM report_put(%s, %s, %s, %s, %s, %s, %s)", (tg_id, kind, match_id, my, op, note, files))[0]
+
+
+def report_list() -> list[dict]:
+    return _call("SELECT * FROM report_list()")
+
+
+def report_close(report_id: int, status: str) -> dict:
+    return _call("SELECT * FROM report_close(%s, %s)", (report_id, status))[0]

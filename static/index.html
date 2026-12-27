@@ -196,6 +196,21 @@
   .podium { margin-top: 6px; font-weight: 700; font-size: 14px; white-space: pre-wrap; }
   .note { color: var(--muted); font-size: 13px; margin-top: 12px; text-align: left; white-space: pre-line; }
   .my-actions { display: grid; gap: 8px; margin-top: 14px; }
+  .score-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: end; margin: 4px 0 16px; }
+  .score-row .sep { font: 900 26px var(--display); color: var(--gold-hi); padding-bottom: 8px; }
+  .stepper { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .stepper button { width: 44px; height: 44px; border-radius: 10px; border: 1px solid rgba(232,181,74,.55); background: rgba(8,17,39,.6);
+                    color: var(--gold-hi); font: 800 20px var(--body); cursor: pointer; }
+  .stepper output { min-width: 34px; text-align: center; font: 900 30px var(--display); color: #fff; }
+  .score-name { display: block; text-align: center; font: 700 13px var(--body); color: var(--muted); margin-bottom: 6px; overflow-wrap: anywhere; }
+  .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+  .shot { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; border: 1px solid rgba(120,180,255,.3); }
+  .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .shot button { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0;
+                 background: rgba(0,0,0,.65); color: #fff; font: 700 15px var(--body); cursor: pointer; }
+  .add-shot { aspect-ratio: 1; border-radius: 10px; border: 1px dashed rgba(232,181,74,.6); display: flex; align-items: center;
+              justify-content: center; text-align: center; padding: 6px; color: var(--gold-hi); font: 700 12.5px var(--body); cursor: pointer; }
+  .rep-for { color: var(--muted); font-size: 13.5px; margin: -4px 0 10px; }
   #swapForm textarea { resize: vertical; min-height: 84px; }
 
   /* Экран победы */
@@ -331,6 +346,31 @@
       <div class="champion hidden" id="champion"><span class="crown" aria-hidden="true"></span><b class="gold-text" id="championName"></b><small>Чемпион Exotic Cup</small><p class="podium" id="podium"></p></div>
     </div>
     <div class="bracket" id="bracket" tabindex="0" aria-label="Сетка, листается вбок"></div>
+  </section>
+
+  <!-- Результат матча и апелляция -->
+  <section class="view hidden" id="viewReport">
+    <button class="back" type="button" data-back>‹ Назад</button>
+    <form id="repForm" novalidate>
+      <section class="frame">
+        <h2 class="gold-text" id="repTitle">Результат матча</h2>
+        <p class="rep-for" id="repFor"></p>
+        <p class="hint" id="repHint"></p>
+        <div id="repScore" class="score-row">
+          <div><span class="score-name" id="repUs"></span><div class="stepper"><button type="button" data-step="my:-1" aria-label="−1">−</button><output id="repMy">0</output><button type="button" data-step="my:1" aria-label="+1">+</button></div></div>
+          <span class="sep" aria-hidden="true">:</span>
+          <div><span class="score-name" id="repThem"></span><div class="stepper"><button type="button" data-step="op:-1" aria-label="−1">−</button><output id="repOp">0</output><button type="button" data-step="op:1" aria-label="+1">+</button></div></div>
+        </div>
+        <div class="field">
+          <label for="repNote" id="repNoteLabel">Комментарий</label>
+          <textarea id="repNote" rows="3" maxlength="1000"></textarea>
+        </div>
+        <label class="field-label" id="repShotsLabel">Скриншоты</label>
+        <div class="shots" id="repShots"></div>
+        <input type="file" id="repFile" accept="image/*" multiple class="sr-only">
+      </section>
+      <button class="btn submit" id="repSubmit" type="submit"><span class="btn-text">Отправить</span><span class="spinner"></span></button>
+    </form>
   </section>
 
   <!-- Запрос замены -->
@@ -474,6 +514,18 @@
       lane_fail: "{lane}: укажите {what}", sub_fail: "{s}: заполните ник и ID или уберите слот", check_form: "Проверьте поля формы",
       reserve_title: "РЕЗЕРВ", v_wait: "Все места заняты. Вы в листе ожидания: номер <b></b>.<br>Если место освободится, бот сразу напишет.",
       v_seat: "Команда в сетке. Место <b></b> из <b></b>", title: "Exotic Cup — регистрация команды",
+      rep_result_btn: "📝 Отправить результат матча", rep_appeal_btn: "⚖️ Подать апелляцию",
+      rep_result_title: "Результат матча", rep_appeal_title: "Апелляция",
+      rep_for: "Матч #{no} против «{o}»",
+      rep_result_hint: "Укажите счёт серии и приложите скриншот итогового экрана. Организаторы проверят и засчитают результат — бот сообщит.",
+      rep_appeal_hint: "Опишите, что произошло, и приложите доказательства. Срок подачи — 30 минут после матча и до начала вашего следующего матча.",
+      rep_us: "Мы", rep_comment: "Комментарий (необязательно)", rep_problem: "Описание проблемы",
+      rep_problem_ph: "Что случилось, в какой игре серии, кто нарушил правило", rep_shots: "Скриншоты (до 3)", rep_add_shot: "＋ Добавить скриншот",
+      rep_send: "Отправить организаторам", rep_need_shot: "Приложите хотя бы один скриншот результата",
+      rep_need_score: "Счёт не может быть ничейным", rep_need_note: "Опишите проблему: хотя бы 10 символов",
+      rep_sent_result: "Результат отправлен организаторам", rep_sent_appeal: "Апелляция отправлена организаторам",
+      rep_replaced: "Предыдущая заявка по этому матчу заменена", rep_bad_image: "Не удалось открыть картинку", rep_remove: "Убрать скриншот",
+
     },
     uz: {
       reg: "Ro‘yxatdan o‘tish", sub: "Mobile Legends bo‘yicha Yangi yil turniri, 5\u00a0ga\u00a05 formatida",
@@ -532,6 +584,18 @@
       lane_fail: "{lane}: {what} kiriting", sub_fail: "{s}: nik va ID ni to‘ldiring yoki slotni olib tashlang", check_form: "Forma maydonlarini tekshiring",
       reserve_title: "ZAXIRA", v_wait: "Barcha o‘rinlar band. Siz kutish ro‘yxatidasiz: <b></b>-raqam.<br>O‘rin bo‘shasa, bot darhol xabar beradi.",
       v_seat: "Jamoa jadvalda. O‘rin: <b></b> / <b></b>", title: "Exotic Cup — jamoani ro‘yxatdan o‘tkazish",
+      rep_result_btn: "📝 O‘yin natijasini yuborish", rep_appeal_btn: "⚖️ Apellyatsiya berish",
+      rep_result_title: "O‘yin natijasi", rep_appeal_title: "Apellyatsiya",
+      rep_for: "#{no}-o‘yin, «{o}» ga qarshi",
+      rep_result_hint: "Seriya hisobini kiriting va yakuniy ekran skrinshotini biriktiring. Tashkilotchilar tekshirib, natijani tasdiqlaydi — bot xabar beradi.",
+      rep_appeal_hint: "Nima bo‘lganini yozing va dalillarni biriktiring. Muddat — o‘yindan keyin 30 daqiqa va keyingi o‘yiningiz boshlanishigacha.",
+      rep_us: "Biz", rep_comment: "Izoh (ixtiyoriy)", rep_problem: "Muammo tavsifi",
+      rep_problem_ph: "Nima bo‘ldi, seriyaning qaysi o‘yinida, kim qoidani buzdi", rep_shots: "Skrinshotlar (3 tagacha)", rep_add_shot: "＋ Skrinshot qo‘shish",
+      rep_send: "Tashkilotchilarga yuborish", rep_need_shot: "Kamida bitta natija skrinshotini biriktiring",
+      rep_need_score: "Hisob durang bo‘lishi mumkin emas", rep_need_note: "Muammoni yozing: kamida 10 belgi",
+      rep_sent_result: "Natija tashkilotchilarga yuborildi", rep_sent_appeal: "Apellyatsiya tashkilotchilarga yuborildi",
+      rep_replaced: "Bu o‘yin bo‘yicha avvalgi ariza almashtirildi", rep_bad_image: "Rasmni ochib bo‘lmadi", rep_remove: "Skrinshotni olib tashlash",
+
     },
   };
   const ROUNDS_UZ = { "Финал": "Final", "Полуфинал": "Yarim final", "1/4 финала": "Chorak final", "1/8 финала": "1/8 final",
@@ -687,7 +751,7 @@
   // --- Экраны ---
   let state = { open: false, bracket_state: "none", my_team: null };
   function show(view) {
-    ["viewHome", "viewForm", "viewBracket", "viewSwap"].forEach((v) => $(v).classList.toggle("hidden", v !== view));
+    ["viewHome", "viewForm", "viewBracket", "viewSwap", "viewReport"].forEach((v) => $(v).classList.toggle("hidden", v !== view));
     window.scrollTo(0, 0);
     if (tg?.BackButton) { view === "viewHome" ? tg.BackButton.hide() : tg.BackButton.show(); }
     if (view === "viewBracket") loadBracket();
@@ -784,6 +848,12 @@
     } else if (m.status === "third") {
       add("p", null, T("third_p"));
     }
+    const acts = document.createElement("div"); acts.className = "my-actions";
+    const actBtn = (label, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = label; b.addEventListener("click", fn); acts.appendChild(b); return b; };
+    if (m.status === "upcoming" && m.opponent) actBtn(T("rep_result_btn"), "step-btn", () => openReport("result", { id: m.id, no: m.no, opponent: m.opponent }));
+    const target = m.last || (m.status === "upcoming" && m.opponent ? { id: m.id, no: m.no, opponent: m.opponent } : null);
+    if (target) actBtn(T("rep_appeal_btn"), "ghost-wide", () => openReport("appeal", target));
+    if (acts.children.length) card.appendChild(acts);
   }
   function renderCheckin(c) {
     const card = $("checkinCard"); card.classList.toggle("hidden", !c?.open && !c?.done);
@@ -900,6 +970,93 @@
       $("seatsHint").textContent = T("seats_fail");
     }
   }
+
+  // --- Результат матча и апелляция ---
+  const rep = { kind: "result", match: null, my: 0, op: 0, shots: [] };
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onerror = () => reject(new Error(T("rep_bad_image")));
+      rd.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error(T("rep_bad_image")));
+        img.onload = () => {
+          const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+          const c = document.createElement("canvas");
+          c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL("image/jpeg", 0.82));
+        };
+        img.src = String(rd.result);
+      };
+      rd.readAsDataURL(file);
+    });
+  }
+  function renderShots() {
+    const box = $("repShots"); box.replaceChildren();
+    rep.shots.forEach((src, i) => {
+      const d = document.createElement("div"); d.className = "shot";
+      const im = document.createElement("img"); im.src = src; im.alt = `${i + 1}`;
+      const x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.setAttribute("aria-label", T("rep_remove"));
+      x.addEventListener("click", () => { rep.shots.splice(i, 1); renderShots(); });
+      d.append(im, x); box.appendChild(d);
+    });
+    if (rep.shots.length < 3) {
+      const add = document.createElement("label"); add.className = "add-shot"; add.htmlFor = "repFile"; add.textContent = T("rep_add_shot");
+      add.tabIndex = 0; add.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("repFile").click(); } });
+      box.appendChild(add);
+    }
+  }
+  $("repFile").addEventListener("change", async () => {
+    const files = [...$("repFile").files].slice(0, 3 - rep.shots.length);
+    $("repFile").value = "";
+    for (const f of files) {
+      try { rep.shots.push(await compressImage(f)); } catch (e) { toast(e.message); }
+    }
+    renderShots();
+  });
+  document.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => {
+    const [k, d] = b.dataset.step.split(":");
+    rep[k] = Math.max(0, Math.min(4, rep[k] + Number(d)));
+    $(k === "my" ? "repMy" : "repOp").textContent = String(rep[k]); haptic("light");
+  }));
+  function fillReportTexts() {
+    const appeal = rep.kind === "appeal";
+    $("repTitle").textContent = T(appeal ? "rep_appeal_title" : "rep_result_title");
+    $("repHint").textContent = T(appeal ? "rep_appeal_hint" : "rep_result_hint");
+    $("repFor").textContent = rep.match ? T("rep_for", { no: rep.match.no, o: rep.match.opponent }) : "";
+    $("repUs").textContent = T("rep_us"); $("repThem").textContent = rep.match?.opponent || "";
+    $("repNoteLabel").textContent = T(appeal ? "rep_problem" : "rep_comment");
+    $("repNote").placeholder = appeal ? T("rep_problem_ph") : "";
+    $("repShotsLabel").textContent = T("rep_shots");
+    $("repSubmit").querySelector(".btn-text").textContent = T("rep_send");
+    $("repScore").classList.toggle("hidden", appeal);
+    renderShots();
+  }
+  function openReport(kind, match) {
+    Object.assign(rep, { kind, match, my: 0, op: 0, shots: [] });
+    $("repMy").textContent = "0"; $("repOp").textContent = "0"; $("repNote").value = "";
+    $("repNote").maxLength = kind === "appeal" ? 1000 : 300;
+    fillReportTexts();
+    show("viewReport");
+  }
+  $("repForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const note = $("repNote").value.trim();
+    if (rep.kind === "result" && rep.my === rep.op) { haptic("error"); return toast(T("rep_need_score")); }
+    if (rep.kind === "result" && !rep.shots.length) { haptic("error"); return toast(T("rep_need_shot")); }
+    if (rep.kind === "appeal" && note.length < 10) { haptic("error"); $("repNote").focus(); return toast(T("rep_need_note")); }
+    const b = $("repSubmit"); b.disabled = true; b.classList.add("loading");
+    try {
+      const body = { init_data: initData, kind: rep.kind, match_id: rep.match.id, note, shots: rep.shots };
+      if (rep.kind === "result") Object.assign(body, { my: rep.my, op: rep.op });
+      const j = await postJson("/api/report", body);
+      haptic("success");
+      toast(j.replaced ? T("rep_replaced") : T(rep.kind === "appeal" ? "rep_sent_appeal" : "rep_sent_result"), true);
+      show("viewHome");
+    } catch (err) { toast(err.message); }
+    finally { b.disabled = false; b.classList.remove("loading"); }
+  });
 
   // --- Сетка ---
   let bracketReq = 0;
@@ -1059,6 +1216,7 @@
     applyStatic();
     if (state && (state.taken !== undefined)) { renderSeats(state.taken, state.max_teams); renderHome(state); }
     if (!$("viewBracket").classList.contains("hidden")) loadBracket();
+    if (!$("viewReport").classList.contains("hidden")) fillReportTexts();
   }
   document.querySelectorAll(".lang-switch [data-lang]").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.lang === LANG) return;

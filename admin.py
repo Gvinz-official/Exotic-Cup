@@ -17,6 +17,7 @@ from backup import archive_csv
 from announce import DEFAULT_PRIZES, channel_summary, parse_post_ref, podium_post, post_ref, result_post
 from archive import archive_view, build_archive, champion_nicks
 from bracket_image import decode_png
+from uploads import decode_file
 from tz import TASHKENT
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
@@ -76,8 +77,14 @@ class ChannelIn(BaseModel):
     channel: str = Field(default="", max_length=200)
 
 
+class FileIn(BaseModel):
+    name: str = Field(default="file", max_length=200)
+    data: str = Field(min_length=10, max_length=11_500_000)
+
+
 class AnnounceIn(BaseModel):
-    text: str = Field(min_length=1, max_length=3500)
+    text: str = Field(default="", max_length=3500)
+    file: FileIn | None = None
 
 
 class NoteIn(BaseModel):
@@ -85,11 +92,18 @@ class NoteIn(BaseModel):
 
 
 class MatchMessageIn(BaseModel):
-    text: str = Field(min_length=1, max_length=1000)
+    text: str = Field(default="", max_length=1000)
+    file: FileIn | None = None
 
 
 class BroadcastIn(BaseModel):
-    text: str = Field(min_length=1, max_length=2000)
+    text: str = Field(default="", max_length=2000)
+    file: FileIn | None = None
+
+
+class ReportCloseIn(BaseModel):
+    status: Literal["done", "rejected"]
+    reply: str = Field(default="", max_length=500)
 
 
 class RoundScheduleIn(BaseModel):
@@ -164,7 +178,8 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                   tell_captain=lambda tg_id, text: None,
                   channel_post=lambda channel, text: None, channel_delete=lambda chat, message_id: None,
                   post_problem=lambda channel: None, member_count=lambda channel: None,
-                  channel_photo=lambda channel, data, caption: None) -> APIRouter:
+                  channel_photo=lambda channel, data, caption: None,
+                  send_file=lambda chat, file, caption: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -398,6 +413,21 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     # ---------- рассылка и чек-ин ----------
 
+    def _file_or_422(data) -> dict | None:
+        try:
+            return decode_file(data.file.model_dump() if data.file else None)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+    def _deliver_any(messages: list, file: dict | None, actor: str, action: str) -> None:
+        """Текст или файл с подписью каждому капитану; итог доставки — в журнал."""
+        if file:
+            ok, fail = captain.deliver_with_file(lambda tg, text: tell_captain(tg, text), send_file,
+                                                 [(tg, text) for tg, text, _ in messages], file)
+        else:
+            ok, fail = captain.deliver_all(tell_captain, messages)
+        db.audit_add(actor, action, f"доставлено {ok}, не доставлено {fail}")
+
     def tell_in_lang(tg_id: int, key: str, **kw) -> None:
         """Сообщение капитану на его языке (фоновая задача, поэтому лишний запрос к базе не мешает)."""
         try:
@@ -412,15 +442,15 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.post(base + "/api/broadcast")
     def broadcast(data: BroadcastIn, bg: BackgroundTasks, admin: dict = Depends(manager)):
-        text = data.text.strip()
-        if not text:
-            raise HTTPException(422, "Напишите текст сообщения")
+        text, file = data.text.strip(), _file_or_422(data)
+        if not text and not file:
+            raise HTTPException(422, "Напишите текст или прикрепите файл")
         ids = [t["tg_id"] for t in db.list_teams()]
         if not ids:
             raise HTTPException(409, "Пока нет ни одной команды")
-        db.audit_add(admin["login"], "рассылка капитанам", text[:300])
-        bg.add_task(_deliver, [(i, captain.broadcast_text(text), None) for i in ids],
-                    admin["login"], "рассылка: итог")
+        db.audit_add(admin["login"], "рассылка капитанам", (text[:300] or "—") + (f" + файл {file['name']}" if file else ""))
+        bg.add_task(_deliver_any, [(i, captain.broadcast_text(text) if text else "📢 Exotic Cup", None) for i in ids],
+                    file, admin["login"], "рассылка: итог")
         return {"queued": len(ids)}
 
     @r.post(base + "/api/checkin/start")
@@ -717,12 +747,18 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         channel = db.get_settings()["post_channel"]
         if not channel:
             raise HTTPException(422, "Сначала укажите канал")
-        text = data.text.strip()
-        if not text:
-            raise HTTPException(422, "Напишите текст объявления")
-        if not channel_post(channel, text):
-            raise HTTPException(502, f"Telegram не принял пост. Проверьте, что бот — администратор {channel} с правом публиковать")
-        db.audit_add(admin["login"], "объявление в канале", text[:200])
+        text, file = data.text.strip(), _file_or_422(data)
+        if not text and not file:
+            raise HTTPException(422, "Напишите текст объявления или прикрепите файл")
+        fail = f"Telegram не принял пост. Проверьте, что бот — администратор {channel} с правом публиковать"
+        if file:
+            if len(text) > 1024 and not channel_post(channel, text):
+                raise HTTPException(502, fail)
+            if not send_file(channel, file, text if len(text) <= 1024 else ""):
+                raise HTTPException(502, fail)
+        elif not channel_post(channel, text):
+            raise HTTPException(502, fail)
+        db.audit_add(admin["login"], "объявление в канале", (text[:200] or "—") + (f" + файл {file['name']}" if file else ""))
         return {"ok": True}
 
     @r.post(base + "/api/matches/{match_id}/publish")
@@ -753,6 +789,63 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         db.match_post_set(match_id, "")
         db.audit_add(admin["login"], "удалил пост результата", f"{row['team_a_name']} vs {row['team_b_name']}")
         return channel_view(admin)
+
+    # ---------- заявки капитанов ----------
+
+    def _reports() -> list[dict]:
+        rows = db.bracket_rows()
+        out = []
+        for rp in db.report_list():
+            info = captain.match_info(rows, rp["match_id"], rp["team_id"]) if rp["match_id"] else None
+            row = next((x for x in rows if x["id"] == rp["match_id"]), None)
+            out.append({**rp, "no": info and info["no"], "round": info and info["round"],
+                        "opponent": info and info["opponent"], "decided": bool(row and row["winner"] is not None)})
+        return out
+
+    def _reply(lang: str, text: str) -> str:
+        text = " ".join((text or "").split())
+        return tr(lang, "reply_line", text=text) if text else ""
+
+    @r.get(base + "/api/reports")
+    def reports_view(admin: dict = Depends(me)):
+        return _reports()
+
+    @r.post(base + "/api/reports/{report_id}/accept")
+    def report_accept(bg: BackgroundTasks, report_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        """«Засчитать»: счёт капитана становится результатом матча (с постом в канал, если канал задан)."""
+        rp = next((x for x in db.report_list() if x["id"] == report_id), None)
+        if rp is None or rp["kind"] != "result":
+            raise HTTPException(404, "Заявка с результатом не найдена")
+        rows = db.bracket_rows()
+        row = next((x for x in rows if x["id"] == rp["match_id"]), None)
+        info = captain.match_info(rows, rp["match_id"], rp["team_id"]) if row else None
+        if row is None or info is None:
+            raise HTTPException(409, "Матч из заявки больше не в сетке")
+        if row["winner"] is not None:
+            raise HTTPException(409, "Результат матча уже отмечен — отклоните заявку или отмените результат")
+        mine, theirs = rp["team_id"], row["team_b"] if info["side"] == "a" else row["team_a"]
+        winner = mine if rp["score_my"] > rp["score_op"] else theirs
+        sa, sb = (rp["score_my"], rp["score_op"]) if info["side"] == "a" else (rp["score_op"], rp["score_my"])
+        publish = bool(db.get_settings()["post_channel"])
+        bracket = match_win(WinIn(team_id=winner, score_a=sa, score_b=sb, publish=publish), bg, rp["match_id"], admin)
+        res = db.report_close(report_id, "done")
+        db.audit_add(admin["login"], "засчитал результат капитана", f"{res['team_name']}: {sa}:{sb}")
+        win_name = row["team_a_name"] if winner == row["team_a"] else row["team_b_name"]
+        bg.add_task(tell_captain, res["tg_id"], tr(res["lang"], "result_accepted", no=info["no"],
+                                                   team=win_name, score=f"{max(sa, sb)}:{min(sa, sb)}"))
+        return {"reports": _reports(), "bracket": bracket}
+
+    @r.post(base + "/api/reports/{report_id}/close")
+    def report_close(data: ReportCloseIn, bg: BackgroundTasks, report_id: int = Path(ge=1, le=2**62),
+                     admin: dict = Depends(me)):
+        res = db.report_close(report_id, data.status)
+        key = {("result", "done"): "result_rejected", ("result", "rejected"): "result_rejected",
+               ("appeal", "done"): "appeal_done", ("appeal", "rejected"): "appeal_rejected"}[(res["kind"], data.status)]
+        what = "апелляция" if res["kind"] == "appeal" else "заявка с результатом"
+        db.audit_add(admin["login"], f"{what}: {'рассмотрена' if data.status == 'done' else 'отклонена'}",
+                     f"{res['team_name']}" + (f" — {data.reply.strip()[:200]}" if data.reply.strip() else ""))
+        bg.add_task(tell_captain, res["tg_id"], tr(res["lang"], key, reply=_reply(res["lang"], data.reply)))
+        return _reports()
 
     # ---------- итоги турнира в канале ----------
 
@@ -925,9 +1018,9 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     @r.post(base + "/api/matches/{match_id}/message")
     def match_message(data: MatchMessageIn, bg: BackgroundTasks, match_id: int = Path(ge=1, le=2**62),
                       admin: dict = Depends(me)):
-        text = data.text.strip()
-        if not text:
-            raise HTTPException(422, "Напишите текст сообщения")
+        text, file = data.text.strip(), _file_or_422(data)
+        if not text and not file:
+            raise HTTPException(422, "Напишите текст или прикрепите файл")
         rows = db.bracket_rows()
         row = next((x for x in rows if x["id"] == match_id), None)
         if row is None or row["team_a"] is None or row["team_b"] is None:
@@ -939,8 +1032,9 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             team = teams_by_id[row[side]]
             msgs.append((team["tg_id"], tr(team.get("lang"), "match_message", no=no, a=row["team_a_name"],
                                            b=row["team_b_name"], text=text), None))
-        db.audit_add(admin["login"], "сообщение командам матча", f"#{no}: {text[:200]}")
-        bg.add_task(_deliver, msgs, admin["login"], f"сообщение матча #{no}: итог")
+        db.audit_add(admin["login"], "сообщение командам матча",
+                     f"#{no}: {text[:200] or '—'}" + (f" + файл {file['name']}" if file else ""))
+        bg.add_task(_deliver_any, msgs, file, admin["login"], f"сообщение матча #{no}: итог")
         return {"ok": True}
 
     @r.post(base + "/api/matches/{match_id}/lobby")

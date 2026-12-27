@@ -130,6 +130,29 @@ TEXTS: dict[str, dict[str, str]] = {
         "uz": "❌ «{team}» almashtirish so‘rovi rad etildi. Batafsil ma’lumotni tashkilotchilardan so‘rang.",
     },
 
+    # --- заявки капитанов: результат и апелляции ---
+    "result_accepted": {
+        "ru": "✅ Результат матча #{no} подтверждён: {team} {score}. Сетка обновлена.",
+        "uz": "✅ #{no}-o‘yin natijasi tasdiqlandi: {team} {score}. Jadval yangilandi.",
+    },
+    "result_rejected": {
+        "ru": "❌ Организаторы не подтвердили результат, который вы отправили.{reply}",
+        "uz": "❌ Tashkilotchilar siz yuborgan natijani tasdiqlamadi.{reply}",
+    },
+    "appeal_done": {
+        "ru": "⚖️ Ваша апелляция рассмотрена.{reply}",
+        "uz": "⚖️ Apellyatsiyangiz ko‘rib chiqildi.{reply}",
+    },
+    "appeal_rejected": {
+        "ru": "⚖️ Апелляция отклонена.{reply}",
+        "uz": "⚖️ Apellyatsiya rad etildi.{reply}",
+    },
+    "reply_line": {"ru": "\n\nОтвет организаторов: {text}", "uz": "\n\nTashkilotchilar javobi: {text}"},
+    "complaint_hint": {
+        "ru": "⚖️ Апелляцию подают в приложении турнира: откройте /start → «Подать апелляцию», опишите проблему и приложите скриншоты. Срок — 30 минут после матча.",
+        "uz": "⚖️ Apellyatsiya turnir ilovasida beriladi: /start → «Apellyatsiya berish», muammoni yozing va skrinshotlarni biriktiring. Muddat — o‘yindan keyin 30 daqiqa.",
+    },
+
     # --- сообщения организаторов ---
     "match_message": {"ru": "📣 Матч #{no}: {a} vs {b}\n\n{text}", "uz": "📣 O‘yin #{no}: {a} vs {b}\n\n{text}"},
 
