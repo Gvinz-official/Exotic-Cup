@@ -394,6 +394,14 @@ def api_bracket():
     return bracket_cache.get(public_bracket)
 
 
+def save_lang(tg_id: int, lang: str) -> None:
+    """Язык капитана — не повод сорвать регистрацию: при ошибке бот просто пишет по-русски."""
+    try:
+        db.team_set_lang(tg_id, lang)
+    except Exception:
+        log.exception("Не удалось сохранить язык капитана")
+
+
 @app.post("/api/register")
 def api_register(data: Registration, bg: BackgroundTasks):
     try:
@@ -417,12 +425,12 @@ def api_register(data: Registration, bg: BackgroundTasks):
         if exc.code != "EC001":
             raise
         pos = db.waitlist_join(team_name, captain, contact, players, tg_id, user.get("username"))
-        db.team_set_lang(tg_id, data.lang)
+        save_lang(tg_id, data.lang)
         clear_public_caches()
         bg.add_task(notify.send_text, BOT_TOKEN, tg_id, tr(data.lang, "waitlist_joined", team=team_name, pos=pos))
         bg.add_task(notify_admin, f"🕒 Лист ожидания #{pos}: {team_name} (капитан {captain}, {contact})")
         return {"ok": True, "waitlist": pos}
-    db.team_set_lang(tg_id, data.lang)
+    save_lang(tg_id, data.lang)
     clear_public_caches()
     teams_all = db.list_teams()
     mine = next((t["id"] for t in teams_all if t["tg_id"] == tg_id), None)

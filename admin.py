@@ -385,8 +385,11 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
 
     @r.delete(base + "/api/waitlist/{entry_id}")
     def waitlist_remove(bg: BackgroundTasks, entry_id: int = Path(ge=1, le=2**62), admin: dict = Depends(manager)):
-        entry = next((w for w in db.waitlist_list() if w["id"] == entry_id), None)
-        lang = db.lang_of(entry["tg_id"]) if entry else "ru"
+        try:
+            entry = next((w for w in db.waitlist_list() if w["id"] == entry_id), None)
+            lang = db.lang_of(entry["tg_id"]) if entry else "ru"
+        except Exception:
+            lang = "ru"
         res = db.waitlist_remove(entry_id)
         db.audit_add(admin["login"], "убрал из резерва", res["team_name"])
         on_change()
