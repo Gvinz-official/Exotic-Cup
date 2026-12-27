@@ -401,6 +401,16 @@
       </form>
     </section>
     <section class="frame">
+      <h2 class="gold-text">Файл регламента</h2>
+      <p class="note" style="margin:0 0 12px">По команде /rules бот отправляет этот файл. Внесли правки — загрузите новую версию, она заменит старую. Без файла бот отвечает текстом правил ниже.</p>
+      <p id="rfStatus" style="margin:0 0 12px">—</p>
+      <div class="attach">
+        <label class="btn ghost attach-btn" for="rfFile">Загрузить регламент (PDF или Word)</label>
+        <input type="file" id="rfFile" class="sr-only" accept=".pdf,.docx,.doc,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword">
+        <button class="mini-btn danger hidden" type="button" id="rfRemove">Убрать файл</button>
+      </div>
+    </section>
+    <section class="frame">
       <h2 class="gold-text">Правила турнира и призы</h2>
       <p class="note" style="margin:0 0 14px">Бот показывает правила по команде /rules на языке капитана. Пустое поле — бот покажет стандартные правила регистрации. Призы попадут в пост с итогами.</p>
       <form id="textsForm" class="stack">
@@ -1108,9 +1118,32 @@
   });
   async function loadSettings() {
     try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; $("sSp").value = j.youtube_sponsor || "";
-          fillTexts(await api("/texts")); }
+          fillTexts(await api("/texts")); renderRulesFile(await api("/rules-file")); }
     catch (e) { toast(e.message); }
   }
+  // ---------- файл регламента ----------
+  function renderRulesFile(j) {
+    const has = !!(j && j.file_id);
+    $("rfStatus").className = has ? "ok-txt" : "note";
+    $("rfStatus").textContent = has ? `📜 ${j.name} — загружен ${j.date}. Бот отправляет его на /rules.` : "Файл не загружен — /rules отвечает текстом.";
+    $("rfRemove").classList.toggle("hidden", !has);
+  }
+  $("rfFile").addEventListener("change", async () => {
+    const input = $("rfFile");
+    try {
+      const file = await readFile(input);
+      if (!file) return;
+      if (!/\.(pdf|docx?|DOCX?|PDF)$/.test(file.name)) throw new Error("Нужен файл PDF или Word");
+      $("rfStatus").className = "note"; $("rfStatus").textContent = `Загружаем ${file.name}…`;
+      renderRulesFile(await send("/rules-file", "POST", file));
+      toast("Регламент обновлён — бот отправляет новый файл", true);
+    } catch (e) { toast(e.message); loadSettings(); }
+    finally { input.value = ""; }
+  });
+  $("rfRemove").addEventListener("click", () => ask("Убрать файл регламента?", "Бот снова будет отвечать на /rules текстом правил.", "Убрать", async () => {
+    try { renderRulesFile(await send("/rules-file", "DELETE")); toast("Файл убран", true); } catch (e) { toast(e.message); }
+  }));
+
   // ---------- правила и призы ----------
   const countRules = (id) => { $(id + "Count").textContent = `${$(id).value.length} / 3500`; };
   ["tRu", "tUz"].forEach((id) => $(id).addEventListener("input", () => countRules(id)));

@@ -112,3 +112,17 @@ def test_uzbek_checkin_button_and_lang_passed_to_actions():
 def test_complaint_command_points_to_app():
     assert "Подать апелляцию" in handle_update(msg("/complaint"), URL)["text"]
     assert "Apellyatsiya" in handle_update(uz_msg("/complaint"), URL)["text"]
+
+
+def test_rules_sends_regulation_file_when_uploaded():
+    actions = {"rules_file": lambda: {"file_id": "FID", "name": "Reglament.pdf", "date": "27.12.2026"},
+               "rules": lambda lang: "Текст"}
+    r = handle_update(msg("/rules"), URL, actions=actions)
+    assert r["method"] == "sendDocument" and r["document"] == "FID" and r["chat_id"] == 42
+    assert "регламент" in r["caption"] and "27.12.2026" in r["caption"]
+    assert "reglament" in handle_update(uz_msg("/rules"), URL, actions=actions)["caption"]
+
+
+def test_rules_falls_back_to_text_without_file():
+    r = handle_update(msg("/rules"), URL, actions={"rules_file": lambda: None})
+    assert r["method"] == "sendMessage" and r["text"].startswith("📜")

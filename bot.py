@@ -76,6 +76,10 @@ def handle_update(update: dict, webapp_url: str, rules: str | None = None,
     if cmd in ("complaint", "appeal"):
         return {**reply, "text": t(lang, "complaint_hint")}
     if cmd == "rules":
+        doc = actions["rules_file"]() if "rules_file" in actions else None
+        if doc:
+            return {"method": "sendDocument", "chat_id": chat["id"], "document": doc["file_id"],
+                    "caption": t(lang, "rules_file_caption", date=doc.get("date", ""))}
         custom = actions["rules"](lang) if "rules" in actions else None
         return {**reply, "text": custom or rules or t(lang, "rules_default")}
     return {**reply, "text": t(lang, "hint")}

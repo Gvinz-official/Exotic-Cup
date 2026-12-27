@@ -114,11 +114,13 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(BodyLimit, limit=64 * 1024, big={"/api/bracket/image": 1_500_000, "/api/report": 4_500_000,
                                                      "/api/channel/announce": 12_000_000, "/api/broadcast": 12_000_000,
-                                                     "/message": 12_000_000})
+                                                     "/message": 12_000_000,
+                                                     "/api/rules-file": 12_000_000})
 status_cache = TTLCache(10)
 bracket_cache = TTLCache(15)
 settings_cache = TTLCache(30)
 texts_cache = TTLCache(30)
+rules_file_cache = TTLCache(60)
 
 
 def clear_public_caches() -> None:
@@ -127,6 +129,7 @@ def clear_public_caches() -> None:
     bracket_cache.clear()
     settings_cache.clear()
     texts_cache.clear()
+    rules_file_cache.clear()
     overlay_cache.clear()
     overlay_matches_cache.clear()
     notifier.poke()
@@ -369,6 +372,20 @@ def bot_lang(user: dict) -> str | None:
     return team.get("lang") if team else None
 
 
+def bot_rules_file() -> dict | None:
+    return rules_file_cache.get(db.get_rules_file)
+
+
+def store_rules_file(file: dict, caption: str) -> str | None:
+    """Загружает файл в первый доступный чат админов и возвращает его file_id (остальным — пересылкой)."""
+    file_id = None
+    for chat in ADMIN_CHAT_IDS:
+        res = notify.send_file(BOT_TOKEN, chat, {"file_id": file_id, "photo": False} if file_id else file, caption)
+        if res and not file_id:
+            file_id = res.get("file_id")
+    return file_id
+
+
 def bot_rules(lang: str) -> str | None:
     texts = texts_cache.get(db.get_texts)
     return texts.get(f"rules_{lang}") or None
@@ -388,7 +405,8 @@ def _safe(fn, fallback):
 BOT_ACTIONS = {"checkin": _safe(bot_checkin, lambda tg, lang="ru": tr(lang, "retry_later")),
                "photo": _safe(bot_photo, lambda *a: tr(a[3] if len(a) > 3 else "ru", "retry_later")),
                "lang": _safe(bot_lang, None),
-               "rules": _safe(bot_rules, None)}
+               "rules": _safe(bot_rules, None),
+               "rules_file": _safe(bot_rules_file, None)}
 
 
 @app.post("/api/check-sub")
@@ -510,7 +528,8 @@ if ADMIN_PATH:
                                            lambda ch: notify.bot_post_problem(BOT_TOKEN, ch),
                                            lambda ch: notify.member_count(BOT_TOKEN, ch),
                                            lambda ch, png, caption: notify.upload_photo(BOT_TOKEN, ch, png, caption),
-                                           lambda chat, file, caption: notify.send_file(BOT_TOKEN, chat, file, caption)))
+                                           lambda chat, file, caption: notify.send_file(BOT_TOKEN, chat, file, caption),
+                                           store_rules_file))
 
 
 @app.post("/tg/webhook")

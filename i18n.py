@@ -36,6 +36,10 @@ TEXTS: dict[str, dict[str, str]] = {
                "6. O‘yindan keyin natija skrinshotini botga yuboring.\n\n"
                "Batafsil reglamentni tashkilotchilar start oldidan e’lon qiladi."),
     },
+    "rules_file_caption": {
+        "ru": "📜 Официальный регламент Exotic Cup (редакция от {date}). Перед матчами ознакомьтесь сами и перешлите игрокам команды.",
+        "uz": "📜 Exotic Cup rasmiy reglamenti ({date} tahriri). O‘yinlardan oldin tanishib chiqing va jamoa o‘yinchilariga yuboring.",
+    },
     "hint": {
         "ru": "Чтобы зарегистрировать команду, нажмите /start или кнопку «🏆 Регистрация» в меню.",
         "uz": "Jamoani ro‘yxatdan o‘tkazish uchun /start ni yoki menyudagi «🏆 Ro‘yxatdan o‘tish» tugmasini bosing.",

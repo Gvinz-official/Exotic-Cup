@@ -179,7 +179,8 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                   channel_post=lambda channel, text: None, channel_delete=lambda chat, message_id: None,
                   post_problem=lambda channel: None, member_count=lambda channel: None,
                   channel_photo=lambda channel, data, caption: None,
-                  send_file=lambda chat, file, caption: None) -> APIRouter:
+                  send_file=lambda chat, file, caption: None,
+                  store_file=lambda file, caption: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -939,6 +940,38 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             db.audit_add(admin["login"], "правила и призы", ", ".join(changed))
         on_change()
         return texts_view(admin)
+
+    # ---------- файл регламента ----------
+
+    @r.get(base + "/api/rules-file")
+    def rules_file_view(admin: dict = Depends(me)):
+        return db.get_rules_file() or {}
+
+    @r.post(base + "/api/rules-file")
+    def rules_file_upload(data: FileIn, admin: dict = Depends(manager)):
+        """Регламент (PDF или Word) кладём в Telegram один раз; бот потом отвечает на /rules этим файлом."""
+        try:
+            file = decode_file(data.model_dump())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        if not file["name"].lower().endswith((".pdf", ".docx", ".doc")):
+            raise HTTPException(422, "Нужен файл PDF или Word (.pdf, .docx, .doc)")
+        file["photo"] = False
+        today = datetime.now(TASHKENT).strftime("%d.%m.%Y")
+        file_id = store_file(file, f"📜 Регламент обновлён ({today}): {file['name']}. Теперь бот отвечает этим файлом на /rules.")
+        if not file_id:
+            raise HTTPException(502, "Telegram не принял файл. Проверьте ADMIN_CHAT_ID: файл сохраняется через чат админов")
+        db.set_setting("rules_file", f"{file_id}|{file['name'].replace('|', '_')}|{today}")
+        db.audit_add(admin["login"], "файл регламента", file["name"])
+        on_change()
+        return db.get_rules_file()
+
+    @r.delete(base + "/api/rules-file")
+    def rules_file_remove(admin: dict = Depends(manager)):
+        db.set_setting("rules_file", "")
+        db.audit_add(admin["login"], "файл регламента", "убран — /rules снова отвечает текстом")
+        on_change()
+        return {}
 
     # ---------- архив турниров ----------
 

@@ -65,3 +65,13 @@ BEGIN
   UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
   UPDATE settings SET value = '1' WHERE key = 'registration_open';
 END $$;
+
+-- файл регламента: file_id|имя|дата в одной настройке
+DO $$ BEGIN
+  ASSERT get_rules_file() = '', 'empty by default';
+  PERFORM set_setting('rules_file', 'FID123|Reglament.pdf|27.12.2026');
+  ASSERT get_rules_file() = 'FID123|Reglament.pdf|27.12.2026', 'stored';
+  ASSERT has_function_privilege('exotic_app', 'get_rules_file()', 'EXECUTE'), 'app reads';
+  ASSERT NOT has_function_privilege('public', 'get_rules_file()', 'EXECUTE'), 'public cannot';
+  PERFORM set_setting('rules_file', '');
+END $$;

@@ -361,3 +361,10 @@ def report_list() -> list[dict]:
 
 def report_close(report_id: int, status: str) -> dict:
     return _call("SELECT * FROM report_close(%s, %s)", (report_id, status))[0]
+
+
+def get_rules_file() -> dict | None:
+    """Файл регламента в Telegram: {file_id, name, date} или None."""
+    raw = _call("SELECT get_rules_file() AS v")[0]["v"] or ""
+    parts = raw.split("|", 2)
+    return {"file_id": parts[0], "name": parts[1], "date": parts[2]} if len(parts) == 3 and parts[0] else None

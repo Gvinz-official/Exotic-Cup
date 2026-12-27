@@ -676,12 +676,13 @@ CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor', 'post_channel', 'streamer_mode',
-                     'rules_ru', 'rules_uz', 'prize_1', 'prize_2', 'prize_3', 'podium_ref') THEN
+                     'rules_ru', 'rules_uz', 'prize_1', 'prize_2', 'prize_3', 'podium_ref', 'rules_file') THEN
         RAISE EXCEPTION 'Неизвестная настройка' USING ERRCODE = 'EC040';
     END IF;
     -- правила — длинный текст (лимит сообщения Telegram ~4096), остальное — до 200 символов
     INSERT INTO settings (key, value)
-    VALUES (p_key, left(COALESCE(p_value, ''), CASE WHEN p_key LIKE 'rules_%' THEN 3500 ELSE 200 END))
+    VALUES (p_key, left(COALESCE(p_value, ''), CASE WHEN p_key IN ('rules_ru', 'rules_uz') THEN 3500
+                                                     WHEN p_key = 'rules_file' THEN 400 ELSE 200 END))
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 END $$;
 
@@ -1379,3 +1380,11 @@ END $$;
 
 REVOKE ALL ON FUNCTION report_put(bigint, text, bigint, int, int, text, int), report_list(), report_close(bigint, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION report_put(bigint, text, bigint, int, int, text, int), report_list(), report_close(bigint, text) TO exotic_app;
+
+-- Файл регламента: Telegram file_id|имя файла|дата загрузки (сам файл хранится в Telegram)
+CREATE OR REPLACE FUNCTION get_rules_file() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT COALESCE((SELECT value FROM settings WHERE key = 'rules_file'), '');
+$$;
+REVOKE ALL ON FUNCTION get_rules_file() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_rules_file() TO exotic_app;

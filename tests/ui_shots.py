@@ -104,6 +104,14 @@ def handler(route, request):
         if path.endswith("/accept"):
             return route.fulfill(json={"reports": [], "bracket": {"state": "locked", "champion": None, "rounds": []}})
         return route.fulfill(json=[])
+    if path == "/panel-test/api/rules-file":
+        if request.method == "POST":
+            body = json.loads(request.post_data)
+            POSTS.append((path, {"name": body["name"], "pdf": body["data"].startswith("data:application/pdf;base64,")}))
+            STATE["rf"] = {"file_id": "F1", "name": body["name"], "date": "27.12.2026"}
+        if request.method == "DELETE":
+            POSTS.append((path, "DELETE")); STATE["rf"] = {}
+        return route.fulfill(json=STATE.get("rf", {}))
     if path == "/panel-test/api/texts":
         if request.method == "POST":
             POSTS.append((path, json.loads(request.post_data or "null")))
@@ -470,6 +478,11 @@ with sync_playwright() as pw:
     assert pg.is_visible("#resetBtn"), "owner sees finish tournament"
     assert pg.input_value("#tRu").startswith("📜 Регламент") and pg.input_value("#tP3") == "1 500 💎"
     assert pg.inner_text("#tRuCount").endswith("/ 3500")
+    assert "не загружен" in pg.inner_text("#rfStatus") and pg.is_hidden("#rfRemove")
+    pg.set_input_files("#rfFile", files=[{"name": "Exotic Cup reglament.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 x"}])
+    pg.wait_for_timeout(400)
+    assert POSTS[-1] == ("/panel-test/api/rules-file", {"name": "Exotic Cup reglament.pdf", "pdf": True}), POSTS[-1]
+    assert "Exotic Cup reglament.pdf" in pg.inner_text("#rfStatus") and pg.is_visible("#rfRemove")
     pg.screenshot(path=OUT / "7d-settings.png", full_page=True)
     pg.fill("#tUz", "Qoidalar"); pg.fill("#tP1", "6 000 💎")
     pg.click("#textsForm .btn"); pg.wait_for_timeout(300)
