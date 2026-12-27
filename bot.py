@@ -1,6 +1,8 @@
 """Тексты профиля бота и ответы на сообщения (через вебхук, ответом прямо в теле HTTP)."""
 import hashlib
 
+from i18n import TEXTS, lang_of_user, t
+
 NAME = "Exotic Cup"
 
 SHORT_DESCRIPTION = "Регистрация команд на турнир Exotic Cup по Mobile Legends 5 на 5."
@@ -18,30 +20,11 @@ BOT_COMMANDS = [
     {"command": "checkin", "description": "Отметиться на чек-ине"},
 ]
 
-START_TEXT = (
-    "🏆 Добро пожаловать на Exotic Cup!\n\n"
-    "Турнир по Mobile Legends в формате 5 на 5. Чтобы участвовать, капитан заполняет одну заявку:\n"
-    "• название команды и контакт капитана;\n"
-    "• пять игроков по линиям: Опыт, Лес, Мид, Золото, Роум;\n"
-    "• у каждого ник, игровой ID и сервер, как в профиле MLBB;\n"
-    "• до двух запасных — по желанию.\n\n"
-    "Количество мест ограничено. Нажмите кнопку ниже 👇"
-)
-
-RULES_TEXT = (
-    "📜 Правила регистрации Exotic Cup\n\n"
-    "1. Один капитан регистрирует одну команду.\n"
-    "2. В составе пять основных игроков и до двух запасных.\n"
-    "3. Ник, игровой ID и сервер должны совпадать с профилем MLBB.\n"
-    "4. Названия команд не повторяются.\n"
-    "5. Замену игрока можно запросить в приложении турнира, отменить заявку — через организаторов.\n"
-    "6. После матча отправьте боту скриншот результата.\n\n"
-    "Подробный регламент организаторы опубликуют перед стартом."
-)
-
-HINT_TEXT = "Чтобы зарегистрировать команду, нажмите /start или кнопку «🏆 Регистрация» в меню."
-
-BUTTON_TEXT = "🏆 Зарегистрировать команду"
+# Тексты ответов живут в i18n.py; русские копии оставлены для совместимости.
+START_TEXT = TEXTS["start"]["ru"]
+RULES_TEXT = TEXTS["rules_default"]["ru"]
+HINT_TEXT = TEXTS["hint"]["ru"]
+BUTTON_TEXT = TEXTS["start_button"]["ru"]
 
 
 def webhook_secret(bot_token: str) -> str:
@@ -57,14 +40,15 @@ def _command(text: str) -> str:
 
 def _is_checkin(text: str) -> bool:
     plain = text.replace("✅", "").strip().lower()
-    return _command(text) == "checkin" or plain == "мы на месте"
+    return _command(text) == "checkin" or plain in ("мы на месте", "joydamiz")
 
 
 def handle_update(update: dict, webapp_url: str, rules: str | None = None,
                   actions: dict | None = None) -> dict | None:
     """Возвращает вызов Bot API для ответа или None. Работает только в личных чатах.
 
-    actions: {"checkin": f(tg_id) -> текст, "photo": f(tg_id, file_id, username) -> текст} — работа с базой.
+    actions (всё необязательно): "lang": f(user) -> язык команды или None; "checkin": f(tg_id, lang) -> текст;
+    "photo": f(tg_id, file_id, username, lang) -> текст; "rules": f(lang) -> правила из настроек или None.
     """
     message = update.get("message") or {}
     chat = message.get("chat") or {}
@@ -75,15 +59,20 @@ def handle_update(update: dict, webapp_url: str, rules: str | None = None,
     text = message.get("text") or ""
     user = message.get("from") or {}
     user_id = user.get("id", chat["id"])
+    team_lang = actions["lang"](user) if "lang" in actions else None
+    lang = lang_of_user(user, team_lang)
+
     if "checkin" in actions and _is_checkin(text):
-        return {**reply, "text": actions["checkin"](user_id), "reply_markup": {"remove_keyboard": True}}
+        return {**reply, "text": actions["checkin"](user_id, lang), "reply_markup": {"remove_keyboard": True}}
     if "photo" in actions and message.get("photo"):
         file_id = message["photo"][-1]["file_id"]
-        return {**reply, "text": actions["photo"](user_id, file_id, user.get("username"))}
+        return {**reply, "text": actions["photo"](user_id, file_id, user.get("username"), lang)}
+
     cmd = _command(text)
     if cmd == "start":
-        return {**reply, "text": START_TEXT, "reply_markup": {
-            "inline_keyboard": [[{"text": BUTTON_TEXT, "web_app": {"url": webapp_url}}]]}}
+        return {**reply, "text": t(lang, "start"), "reply_markup": {
+            "inline_keyboard": [[{"text": t(lang, "start_button"), "web_app": {"url": webapp_url}}]]}}
     if cmd == "rules":
-        return {**reply, "text": rules or RULES_TEXT}
-    return {**reply, "text": HINT_TEXT}
+        custom = actions["rules"](lang) if "rules" in actions else None
+        return {**reply, "text": custom or rules or t(lang, "rules_default")}
+    return {**reply, "text": t(lang, "hint")}

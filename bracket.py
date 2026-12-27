@@ -5,6 +5,8 @@ ROUND_NAMES = ["Финал", "Полуфинал", "1/4 финала", "1/8 фи
 
 
 THIRD_PLACE = "Матч за 3-е место"
+ROUND_NAMES_UZ = ["Final", "Yarim final", "Chorak final", "1/8 final", "1/16 final", "1/32 final"]
+THIRD_PLACE_UZ = "3-o‘rin uchun o‘yin"
 
 
 def is_third(r: dict, total: int) -> bool:
@@ -12,11 +14,13 @@ def is_third(r: dict, total: int) -> bool:
     return r["round"] == total and r.get("slot") == 1
 
 
-def round_title(round_no: int, total: int, slot: int = 0) -> str:
+def round_title(round_no: int, total: int, slot: int = 0, lang: str = "ru") -> str:
+    uz = lang == "uz"
     if round_no == total and slot == 1:
-        return THIRD_PLACE
+        return THIRD_PLACE_UZ if uz else THIRD_PLACE
     left = total - round_no  # 0 = финал
-    return ROUND_NAMES[left] if left < len(ROUND_NAMES) else f"Раунд {round_no}"
+    names = ROUND_NAMES_UZ if uz else ROUND_NAMES
+    return names[left] if left < len(names) else (f"Raund {round_no}" if uz else f"Раунд {round_no}")
 
 
 def _winner_name(r: dict | None) -> str | None:

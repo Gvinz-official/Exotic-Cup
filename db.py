@@ -255,8 +255,9 @@ def roster_request_close(team_id: int) -> dict | None:
     return _one(_call("SELECT * FROM roster_request_close(%s)", (team_id,)))
 
 
-def tournament_reset(actor_id: int) -> None:
-    _call("SELECT tournament_reset(%s)", (actor_id,))
+def tournament_reset(actor_id: int, archive: dict | None = None) -> None:
+    """Очищает турнир; если передан archive, сначала сохраняет итоги в архив (в той же транзакции)."""
+    _call("SELECT tournament_reset(%s, %s)", (actor_id, Jsonb(archive) if archive is not None else None))
 
 
 # ---------- судья, заметки, лист ожидания, напоминания админам ----------
@@ -321,3 +322,27 @@ def channel_stats_put(channel: str, members: int) -> None:
 
 def channel_stats_list(channel: str, days: int = 30) -> list[dict]:
     return _call("SELECT * FROM channel_stats_list(%s, %s)", (channel, days))
+
+
+# ---------- язык, тексты, архив ----------
+
+def team_set_lang(tg_id: int, lang: str) -> None:
+    _call("SELECT team_set_lang(%s, %s)", (tg_id, lang))
+
+
+def get_texts() -> dict:
+    """rules_ru, rules_uz, prize_1..3, podium_ref (пустая строка, если не задано)."""
+    return _call("SELECT * FROM get_texts()")[0]
+
+
+def archive_list() -> list[dict]:
+    return _call("SELECT * FROM archive_list()")
+
+
+def archive_get(archive_id: int) -> dict | None:
+    rows = _call("SELECT * FROM archive_get(%s)", (archive_id,))
+    return rows[0] if rows else None
+
+
+def lang_of(tg_id: int) -> str:
+    return _call("SELECT lang_of(%s) AS lang", (tg_id,))[0]["lang"]

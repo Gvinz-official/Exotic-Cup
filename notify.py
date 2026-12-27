@@ -166,3 +166,26 @@ def send_document(bot_token: str, chat_id, filename: str, data: bytes, caption: 
     if not ok:
         log.warning("Telegram не принял файл для чата %s", chat_id)
     return ok
+
+
+def upload_photo(bot_token: str, chat_id, data: bytes, caption: str = "") -> int | None:
+    """Картинка из памяти в канал (multipart/form-data). Возвращает message_id или None."""
+    import secrets
+    boundary = "exotic" + secrets.token_hex(12)
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+             for name, value in (("chat_id", str(chat_id)), ("caption", caption[:1000]))]
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="bracket.png"\r\n'
+                 "Content-Type: image/png\r\n\r\n".encode() + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    req = urllib.request.Request(f"https://api.telegram.org/bot{bot_token}/sendPhoto", b"".join(parts),
+                                 {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            res = json.loads(resp.read())
+    except Exception as exc:
+        log.warning("Не удалось отправить картинку в %s: %s", chat_id, type(exc).__name__)
+        return None
+    if not res.get("ok"):
+        log.warning("Telegram не принял картинку для %s: %s", chat_id, res.get("description"))
+        return None
+    return res["result"]["message_id"]

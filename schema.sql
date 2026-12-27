@@ -134,15 +134,17 @@ $$;
 
 -- Список с номером места и датой по Ташкенту. checked_in — время отметки на чек-ине (или NULL).
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS checked_in_at timestamptz;
+-- Язык капитана для сообщений бота: ru или uz.
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS lang text NOT NULL DEFAULT 'ru' CHECK (lang IN ('ru', 'uz'));
 DROP FUNCTION IF EXISTS list_teams();
 CREATE FUNCTION list_teams()
 RETURNS TABLE (id bigint, place int, created text, team_name text, captain text,
-               contact text, players jsonb, tg_id bigint, tg_username text, checked_in text)
+               contact text, players jsonb, tg_id bigint, tg_username text, checked_in text, lang text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT t.id, (row_number() OVER (ORDER BY t.id))::int,
            to_char(t.created_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'),
            t.team_name, t.captain, t.contact, t.players, t.tg_id, t.tg_username,
-           to_char(t.checked_in_at AT TIME ZONE 'Asia/Tashkent', 'HH24:MI')
+           to_char(t.checked_in_at AT TIME ZONE 'Asia/Tashkent', 'HH24:MI'), t.lang
     FROM teams t ORDER BY t.id;
 $$;
 
@@ -673,10 +675,13 @@ $$;
 CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor', 'post_channel', 'streamer_mode') THEN
+    IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor', 'post_channel', 'streamer_mode',
+                     'rules_ru', 'rules_uz', 'prize_1', 'prize_2', 'prize_3', 'podium_ref') THEN
         RAISE EXCEPTION 'Неизвестная настройка' USING ERRCODE = 'EC040';
     END IF;
-    INSERT INTO settings (key, value) VALUES (p_key, left(COALESCE(p_value, ''), 200))
+    -- правила — длинный текст (лимит сообщения Telegram ~4096), остальное — до 200 символов
+    INSERT INTO settings (key, value)
+    VALUES (p_key, left(COALESCE(p_value, ''), CASE WHEN p_key LIKE 'rules_%' THEN 3500 ELSE 200 END))
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 END $$;
 
@@ -761,7 +766,8 @@ RETURNS TABLE (match_id bigint, match_no int, round int, total_rounds int,
                winner_name text, technical boolean, starts_at timestamptz,
                lobby_code text, referee text, lobby_at timestamptz,
                time_sent text, reminder_sent text, lobby_sent text, result_sent text,
-               fp_time text, fp_lobby text, fp_result text, fp_cancel text, is_third boolean)
+               fp_time text, fp_lobby text, fp_result text, fp_cancel text, is_third boolean,
+               lang_a text, lang_b text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     WITH numbered AS (
         SELECT m, (row_number() OVER (ORDER BY m.round, m.slot))::int AS no,
@@ -772,7 +778,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
            w.team_name, (n.m).technical, (n.m).starts_at, (n.m).lobby_code, (n.m).referee, (n.m).lobby_at,
            (n.m).time_sent, (n.m).reminder_sent, (n.m).lobby_sent, (n.m).result_sent,
            _notify_fp(n.m, 'time'), _notify_fp(n.m, 'lobby'), _notify_fp(n.m, 'result'), _notify_fp(n.m, 'cancel'),
-           ((n.m).round = n.total AND (n.m).slot = 1)
+           ((n.m).round = n.total AND (n.m).slot = 1), a.lang, b.lang
     FROM numbered n
     JOIN teams a ON a.id = (n.m).team_a
     JOIN teams b ON b.id = (n.m).team_b
@@ -938,11 +944,33 @@ BEGIN
 END $$;
 
 -- Новый турнир с чистого листа: команды, сетка и запросы удаляются; админы, каналы и лимит остаются.
-CREATE OR REPLACE FUNCTION tournament_reset(p_actor bigint) RETURNS void
+-- Архив прошлых турниров: пьедестал и снимок команд и матчей (JSON собирает приложение).
+CREATE TABLE IF NOT EXISTS tournament_archive (
+    id          bigserial PRIMARY KEY,
+    finished_at timestamptz NOT NULL DEFAULT now(),
+    title       text NOT NULL,
+    champion    text,
+    second      text,
+    third       text,
+    teams_count int NOT NULL DEFAULT 0,
+    data        jsonb NOT NULL
+);
+REVOKE ALL ON tournament_archive FROM PUBLIC;
+REVOKE ALL ON SEQUENCE tournament_archive_id_seq FROM PUBLIC;
+
+DROP FUNCTION IF EXISTS tournament_reset(bigint);
+CREATE OR REPLACE FUNCTION tournament_reset(p_actor bigint, p_archive jsonb DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     PERFORM _require_senior(p_actor);
     PERFORM pg_advisory_xact_lock(4242);
+    IF p_archive IS NOT NULL THEN
+        INSERT INTO tournament_archive (title, champion, second, third, teams_count, data)
+        VALUES (left(COALESCE(NULLIF(btrim(p_archive->>'title'), ''), 'EXOTIC CUP'), 80),
+                left(p_archive->>'champion', 40), left(p_archive->>'second', 40), left(p_archive->>'third', 40),
+                COALESCE(jsonb_array_length(p_archive->'teams'), 0), p_archive);
+    END IF;
+    UPDATE settings SET value = '' WHERE key = 'podium_ref';
     DELETE FROM matches;
     DELETE FROM roster_requests;
     IF to_regclass('waitlist') IS NOT NULL THEN
@@ -957,10 +985,10 @@ END $$;
 
 REVOKE ALL ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
     roster_request_put(bigint, text), roster_request_mine(bigint), roster_request_list(),
-    roster_request_close(bigint), tournament_reset(bigint) FROM PUBLIC;
+    roster_request_close(bigint), tournament_reset(bigint, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION checkin_start(), checkin_stop(), team_checkin(bigint),
     roster_request_put(bigint, text), roster_request_mine(bigint), roster_request_list(),
-    roster_request_close(bigint), tournament_reset(bigint) TO exotic_app;
+    roster_request_close(bigint), tournament_reset(bigint, jsonb) TO exotic_app;
 
 -- =====================================================================
 -- Судья, заметки к командам, лист ожидания, напоминания админам о матчах.
@@ -1006,6 +1034,7 @@ CREATE TABLE IF NOT EXISTS waitlist (
     tg_username text
 );
 CREATE UNIQUE INDEX IF NOT EXISTS waitlist_name_uniq ON waitlist (lower(btrim(team_name)));
+ALTER TABLE waitlist ADD COLUMN IF NOT EXISTS lang text NOT NULL DEFAULT 'ru' CHECK (lang IN ('ru', 'uz'));
 REVOKE ALL ON waitlist FROM PUBLIC;
 REVOKE ALL ON SEQUENCE waitlist_id_seq FROM PUBLIC;
 
@@ -1074,8 +1103,8 @@ BEGIN
         RAISE EXCEPTION 'Мест нет: удалите команду или увеличьте лимит' USING ERRCODE = 'EC001';
     END IF;
     DELETE FROM waitlist WHERE id = p_id;
-    INSERT INTO teams (team_name, captain, contact, players, tg_id, tg_username)
-    VALUES (w.team_name, w.captain, w.contact, w.players, w.tg_id, w.tg_username);
+    INSERT INTO teams (team_name, captain, contact, players, tg_id, tg_username, lang)
+    VALUES (w.team_name, w.captain, w.contact, w.players, w.tg_id, w.tg_username, w.lang);
     RETURN QUERY SELECT w.tg_id, w.team_name, (SELECT count(*)::int FROM teams);
 END $$;
 
@@ -1206,3 +1235,51 @@ $$;
 
 REVOKE ALL ON FUNCTION channel_stats_put(text, int), channel_stats_list(text, int) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION channel_stats_put(text, int), channel_stats_list(text, int) TO exotic_app;
+
+-- =====================================================================
+-- Язык капитана, тексты (правила, призы), архив турниров.
+-- =====================================================================
+CREATE OR REPLACE FUNCTION team_set_lang(p_tg bigint, p_lang text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF p_lang NOT IN ('ru', 'uz') THEN
+        RETURN;
+    END IF;
+    UPDATE teams SET lang = p_lang WHERE tg_id = p_tg;
+    UPDATE waitlist SET lang = p_lang WHERE tg_id = p_tg;
+END $$;
+
+CREATE OR REPLACE FUNCTION get_texts()
+RETURNS TABLE (rules_ru text, rules_uz text, prize_1 text, prize_2 text, prize_3 text, podium_ref text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT COALESCE((SELECT value FROM settings WHERE key = 'rules_ru'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'rules_uz'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'prize_1'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'prize_2'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'prize_3'), ''),
+           COALESCE((SELECT value FROM settings WHERE key = 'podium_ref'), '');
+$$;
+
+CREATE OR REPLACE FUNCTION archive_list()
+RETURNS TABLE (id bigint, finished text, title text, champion text, second text, third text, teams_count int)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT a.id, to_char(a.finished_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'), a.title,
+           a.champion, a.second, a.third, a.teams_count
+    FROM tournament_archive a ORDER BY a.finished_at DESC LIMIT 200;
+$$;
+
+CREATE OR REPLACE FUNCTION archive_get(p_id bigint) RETURNS TABLE (id bigint, finished text, title text, data jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT a.id, to_char(a.finished_at AT TIME ZONE 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI'), a.title, a.data
+    FROM tournament_archive a WHERE a.id = p_id;
+$$;
+
+-- Язык капитана: из заявки команды, иначе из листа ожидания, иначе русский
+CREATE OR REPLACE FUNCTION lang_of(p_tg bigint) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT COALESCE((SELECT t.lang FROM teams t WHERE t.tg_id = p_tg LIMIT 1),
+                    (SELECT w.lang FROM waitlist w WHERE w.tg_id = p_tg ORDER BY w.id LIMIT 1), 'ru');
+$$;
+
+REVOKE ALL ON FUNCTION team_set_lang(bigint, text), get_texts(), archive_list(), archive_get(bigint), lang_of(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION team_set_lang(bigint, text), get_texts(), archive_list(), archive_get(bigint), lang_of(bigint) TO exotic_app;

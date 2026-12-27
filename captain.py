@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from bracket import is_third, round_title
+from i18n import t
 from tz import fmt_time
 
 CHECKIN_BUTTON = "✅ Мы на месте"
@@ -43,11 +44,11 @@ def my_match(rows: list[dict], team_id: int, now: datetime) -> dict | None:
     return {**out, "status": "lost", "starts": None}
 
 
-def checkin_prompt(team_name: str) -> dict:
+def checkin_prompt(team_name: str, lang: str = "ru") -> dict:
     """Сообщение чек-ина с кнопкой: нажатие отправляет боту обычный текст, отдельная настройка вебхука не нужна."""
-    return {"text": (f"📋 Чек-ин Exotic Cup\n\nКоманда «{team_name}», подтвердите, что вы на месте и готовы играть. "
-                     f"Нажмите кнопку «{CHECKIN_BUTTON}» ниже или отправьте /checkin."),
-            "reply_markup": {"keyboard": [[{"text": CHECKIN_BUTTON}]], "resize_keyboard": True,
+    button = t(lang, "checkin_button")
+    return {"text": t(lang, "checkin_prompt", team=team_name, button=button),
+            "reply_markup": {"keyboard": [[{"text": button}]], "resize_keyboard": True,
                              "one_time_keyboard": True}}
 
 

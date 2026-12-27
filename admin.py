@@ -12,8 +12,11 @@ import db
 from bracket import preview_bracket, round_title, shape_bracket
 from roster import clashes, duplicate_ids, roster_changes, validate_roster
 import captain
+from i18n import t as tr
 from backup import archive_csv
-from announce import channel_summary, parse_post_ref, post_ref, result_post
+from announce import DEFAULT_PRIZES, channel_summary, parse_post_ref, podium_post, post_ref, result_post
+from archive import archive_view, build_archive, champion_nicks
+from bracket_image import decode_png
 from tz import TASHKENT
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
@@ -96,6 +99,19 @@ class RoundScheduleIn(BaseModel):
 
 class ResetIn(BaseModel):
     confirm: str = Field(max_length=40)
+    title: str = Field(default="", max_length=80)
+
+
+class ImageIn(BaseModel):
+    png: str = Field(min_length=10, max_length=1_400_000)
+
+
+class TextsIn(BaseModel):
+    rules_ru: str = Field(default="", max_length=3500)
+    rules_uz: str = Field(default="", max_length=3500)
+    prize_1: str = Field(default="", max_length=40)
+    prize_2: str = Field(default="", max_length=40)
+    prize_3: str = Field(default="", max_length=40)
 
 
 class RosterIn(BaseModel):
@@ -147,7 +163,8 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                   on_change=lambda: None, channel_problem=lambda channel: None,
                   tell_captain=lambda tg_id, text: None,
                   channel_post=lambda channel, text: None, channel_delete=lambda chat, message_id: None,
-                  post_problem=lambda channel: None, member_count=lambda channel: None) -> APIRouter:
+                  post_problem=lambda channel: None, member_count=lambda channel: None,
+                  channel_photo=lambda channel, data, caption: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -363,21 +380,28 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         db.audit_add(admin["login"], "перевёл из резерва", f"{res['team_name']} → место {res['place']}")
         on_change()
         bg.add_task(mirror_all)
-        bg.add_task(tell_captain, res["tg_id"],
-                    f"🎉 Освободилось место! Команда «{res['team_name']}» теперь в турнире Exotic Cup (место {res['place']}).\n"
-                    "Когда назначат время матча, я пришлю сообщение.")
+        bg.add_task(tell_in_lang, res["tg_id"], "waitlist_promoted", team=res["team_name"], place=res["place"])
         return {"ok": True, "place": res["place"]}
 
     @r.delete(base + "/api/waitlist/{entry_id}")
     def waitlist_remove(bg: BackgroundTasks, entry_id: int = Path(ge=1, le=2**62), admin: dict = Depends(manager)):
+        entry = next((w for w in db.waitlist_list() if w["id"] == entry_id), None)
+        lang = db.lang_of(entry["tg_id"]) if entry else "ru"
         res = db.waitlist_remove(entry_id)
         db.audit_add(admin["login"], "убрал из резерва", res["team_name"])
         on_change()
-        bg.add_task(tell_captain, res["tg_id"],
-                    f"Команда «{res['team_name']}» убрана из листа ожидания Exotic Cup. Подробности — у организаторов.")
+        bg.add_task(tell_captain, res["tg_id"], tr(lang, "waitlist_removed", team=res["team_name"]))
         return {"ok": True}
 
     # ---------- рассылка и чек-ин ----------
+
+    def tell_in_lang(tg_id: int, key: str, **kw) -> None:
+        """Сообщение капитану на его языке (фоновая задача, поэтому лишний запрос к базе не мешает)."""
+        try:
+            lang = db.lang_of(tg_id)
+        except Exception:
+            lang = "ru"
+        tell_captain(tg_id, tr(lang, key, **kw))
 
     def _deliver(messages: list, actor: str, action: str) -> None:
         ok, fail = captain.deliver_all(tell_captain, messages)
@@ -406,7 +430,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         on_change()
         msgs = []
         for t in teams_all:
-            prompt = captain.checkin_prompt(t["team_name"])
+            prompt = captain.checkin_prompt(t["team_name"], t.get("lang") or "ru")
             msgs.append((t["tg_id"], prompt["text"], prompt["reply_markup"]))
         bg.add_task(_deliver, msgs, admin["login"], "чек-ин: сообщения")
         return {"queued": len(msgs)}
@@ -428,8 +452,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             raise HTTPException(404, "Команда не найдена")
         db.audit_add(admin["login"], "выполнил запрос замены", res["team_name"])
         on_change()
-        bg.add_task(tell_captain, res["tg_id"],
-                    f"✅ Запрос замены «{res['team_name']}» выполнен. Актуальный состав — в приложении турнира.")
+        bg.add_task(tell_in_lang, res["tg_id"], "request_done", team=res["team_name"])
         return {"ok": True}
 
     @r.post(base + "/api/roster-requests/{team_id}/reject")
@@ -439,8 +462,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             raise HTTPException(404, "Команда не найдена")
         db.audit_add(admin["login"], "отклонил запрос замены", res["team_name"])
         on_change()
-        bg.add_task(tell_captain, res["tg_id"],
-                    f"❌ Запрос замены «{res['team_name']}» отклонён. Подробности уточните у организаторов.")
+        bg.add_task(tell_in_lang, res["tg_id"], "request_rejected", team=res["team_name"])
         return {"ok": True}
 
     # ---------- завершение турнира ----------
@@ -454,9 +476,11 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
     def tournament_reset(data: ResetIn, bg: BackgroundTasks, actor: dict = Depends(senior)):
         if data.confirm.strip().upper() != "ЗАВЕРШИТЬ":
             raise HTTPException(422, "Впишите слово ЗАВЕРШИТЬ, чтобы подтвердить")
-        taken = db.status()["taken"]
-        db.tournament_reset(actor["id"])
-        db.audit_add(actor["login"], "завершил турнир", f"удалено команд: {taken}")
+        teams_all = db.list_teams()
+        archive = build_archive(data.title, teams_all, db.bracket_rows())
+        db.tournament_reset(actor["id"], archive)
+        db.audit_add(actor["login"], "завершил турнир",
+                     f"«{archive['title']}» в архиве, удалено команд: {len(teams_all)}")
         on_change()
         bg.add_task(mirror_all)
         return {"ok": True}
@@ -500,8 +524,8 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         on_change()
         bg.add_task(mirror_all)
         warning = clashes(players, db.list_teams(), skip_team=team_id)
-        bg.add_task(tell_captain, team["tg_id"],
-                    f"✏️ Организаторы обновили состав «{team['team_name']}».\n{changes.replace('; ', chr(10))}")
+        bg.add_task(tell_in_lang, team["tg_id"], "roster_updated", team=team["team_name"],
+                    changes=changes.replace("; ", "\n"))
         return {"ok": True, "changes": changes, "warning": "; ".join(warning)}
 
     @r.post(base + "/api/resync")
@@ -618,6 +642,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             winner = row["team_a_name"] if data.team_id == row["team_a"] else row["team_b_name"]
             bg.add_task(_publish, match_id, channel,
                         result_post(row["team_a_name"], row["team_b_name"], data.score_a, data.score_b, winner))
+            bg.add_task(_post_podium, channel)  # после последнего матча — сразу пост с итогами
         return shape_bracket(db.bracket_rows(), "locked")
 
     @r.post(base + "/api/matches/{match_id}/undo")
@@ -726,6 +751,112 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         db.audit_add(admin["login"], "удалил пост результата", f"{row['team_a_name']} vs {row['team_b_name']}")
         return channel_view(admin)
 
+    # ---------- итоги турнира в канале ----------
+
+    def _podium_state() -> dict:
+        rows = db.bracket_rows()
+        texts = db.get_texts()
+        prizes = [texts[f"prize_{i}"] for i in (1, 2, 3)]
+        podium = (shape_bracket(rows, "locked").get("podium") if rows else None) or {}
+        has_third = any(x["round"] == max(y["round"] for y in rows) and x["slot"] == 1 for x in rows) if rows else False
+        ready = bool(podium.get("first") and podium.get("second") and (podium.get("third") or not has_third))
+        post = podium_post(podium, prizes, champion_nicks(db.list_teams(), podium.get("first"))) if ready else None
+        return {"podium": podium, "ready": ready, "posted": bool(texts["podium_ref"]), "post": post,
+                "prizes": prizes, "default_prizes": list(DEFAULT_PRIZES),
+                "preview": podium_post({"first": "Команда 1", "second": "Команда 2", "third": "Команда 3"},
+                                       prizes, ["Ник1", "Ник2", "Ник3", "Ник4", "Ник5"])}
+
+    def _post_podium(channel: str) -> bool:
+        state = _podium_state()
+        if not state["ready"] or state["posted"]:
+            return False
+        message_id = channel_post(channel, state["post"])
+        if not message_id:
+            db.audit_add("бот", "итоги не опубликованы", f"проверьте права бота в {channel}")
+            return False
+        db.set_setting("podium_ref", post_ref(channel, message_id))
+        db.audit_add("бот", "опубликовал итоги турнира", f"чемпион: {state['podium']['first']}")
+        return True
+
+    @r.get(base + "/api/podium")
+    def podium_view(admin: dict = Depends(manager)):
+        return _podium_state()
+
+    @r.post(base + "/api/podium/publish")
+    def podium_publish(admin: dict = Depends(manager)):
+        channel = db.get_settings()["post_channel"]
+        if not channel:
+            raise HTTPException(422, "Сначала укажите канал")
+        state = _podium_state()
+        if not state["ready"]:
+            raise HTTPException(409, "Итоги ещё не известны: сыграйте финал и матч за 3-е место")
+        if state["posted"]:
+            raise HTTPException(409, "Итоги уже опубликованы")
+        message_id = channel_post(channel, state["post"])
+        if not message_id:
+            raise HTTPException(502, f"Telegram не принял пост. Проверьте, что бот — администратор {channel} с правом публиковать")
+        db.set_setting("podium_ref", post_ref(channel, message_id))
+        db.audit_add(admin["login"], "опубликовал итоги турнира", f"чемпион: {state['podium']['first']}")
+        return _podium_state()
+
+    @r.post(base + "/api/podium/unpublish")
+    def podium_unpublish(admin: dict = Depends(manager)):
+        ref = db.get_texts()["podium_ref"]
+        if not ref:
+            raise HTTPException(409, "Итоги не опубликованы")
+        _unpublish(ref)
+        db.set_setting("podium_ref", "")
+        db.audit_add(admin["login"], "удалил пост с итогами", "")
+        return _podium_state()
+
+    @r.post(base + "/api/bracket/image")
+    def bracket_image(data: ImageIn, admin: dict = Depends(manager)):
+        """PNG сетки, нарисованный в панели, — в канал результатов."""
+        channel = db.get_settings()["post_channel"]
+        if not channel:
+            raise HTTPException(422, "Сначала укажите канал во вкладке «Канал»")
+        try:
+            png = decode_png(data.png)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+        if not channel_photo(channel, png, "🏆 EXOTIC CUP — сетка турнира\n#EXOTIC #EXOTICCUP #MLBB"):
+            raise HTTPException(502, f"Telegram не принял картинку. Проверьте, что бот — администратор {channel} с правом публиковать")
+        db.audit_add(admin["login"], "картинка сетки в канале", channel)
+        return {"ok": True}
+
+    # ---------- правила и призы ----------
+
+    @r.get(base + "/api/texts")
+    def texts_view(admin: dict = Depends(me)):
+        texts = db.get_texts()
+        return {k: texts[k] for k in ("rules_ru", "rules_uz", "prize_1", "prize_2", "prize_3")}
+
+    @r.post(base + "/api/texts")
+    def texts_save(data: TextsIn, admin: dict = Depends(manager)):
+        values = {k: (v or "").strip() for k, v in data.model_dump().items()}
+        old = texts_view(admin)
+        for key, value in values.items():
+            if value != old[key]:
+                db.set_setting(key, value)
+        changed = [k for k in values if values[k] != old[k]]
+        if changed:
+            db.audit_add(admin["login"], "правила и призы", ", ".join(changed))
+        on_change()
+        return texts_view(admin)
+
+    # ---------- архив турниров ----------
+
+    @r.get(base + "/api/archive")
+    def archive_index(admin: dict = Depends(me)):
+        return db.archive_list()
+
+    @r.get(base + "/api/archive/{archive_id}")
+    def archive_item(archive_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        record = db.archive_get(archive_id)
+        if record is None:
+            raise HTTPException(404, "Турнир не найден в архиве")
+        return archive_view(record)
+
     # ---------- каналы, расписание, лобби ----------
 
     @r.get(base + "/api/settings")
@@ -798,12 +929,15 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         row = next((x for x in rows if x["id"] == match_id), None)
         if row is None or row["team_a"] is None or row["team_b"] is None:
             raise HTTPException(409, "В матче ещё нет обеих команд")
-        caps = {t["id"]: t["tg_id"] for t in db.list_teams()}
+        teams_by_id = {x["id"]: x for x in db.list_teams()}
         no = sorted(rows, key=lambda x: (x["round"], x["slot"])).index(row) + 1
-        msg = f"📣 Матч #{no}: {row['team_a_name']} vs {row['team_b_name']}\n\n{text}"
+        msgs = []
+        for side in ("team_a", "team_b"):
+            team = teams_by_id[row[side]]
+            msgs.append((team["tg_id"], tr(team.get("lang"), "match_message", no=no, a=row["team_a_name"],
+                                           b=row["team_b_name"], text=text), None))
         db.audit_add(admin["login"], "сообщение командам матча", f"#{no}: {text[:200]}")
-        bg.add_task(_deliver, [(caps[row["team_a"]], msg, None), (caps[row["team_b"]], msg, None)],
-                    admin["login"], f"сообщение матча #{no}: итог")
+        bg.add_task(_deliver, msgs, admin["login"], f"сообщение матча #{no}: итог")
         return {"ok": True}
 
     @r.post(base + "/api/matches/{match_id}/lobby")

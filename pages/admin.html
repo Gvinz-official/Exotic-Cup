@@ -113,6 +113,8 @@
   section.frame + .grid2 { margin-top: 16px; }
   .grid2 > section.frame + section.frame, .row2 > section.frame + section.frame { margin-top: 0; }
   form.stack { display: grid; gap: 12px; max-width: 420px; }
+  form.stack#textsForm { max-width: 860px; }
+  form.stack#textsForm > .btn { max-width: 420px; }
 
   .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
   .tools input { flex: 1 1 240px; }
@@ -141,6 +143,15 @@
   .preview { white-space: pre-wrap; font-family: inherit; font-size: 13.5px; line-height: 1.5; background: rgba(5,12,30,.6); border: 1px solid rgba(120,180,255,.2); border-radius: 8px; padding: 12px; margin: 0; }
   .res-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(120,180,255,.14); }
   .res-row:first-child { border-top: 0; }
+  .grid2.tight { margin-bottom: 0; grid-template-columns: 1fr 1fr; }
+  .prize-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .counter { display: block; margin-top: 4px; text-align: right; }
+  .img-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+  .ar-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(120,180,255,.14); }
+  .ar-row:first-child { border-top: 0; }
+  .ar-row .what { flex: 1 1 260px; }
+  .ar-row small { color: var(--muted); display: block; }
+  @media (max-width: 760px) { .grid2.tight, .prize-row { grid-template-columns: 1fr; } }
   .res-row .what { flex: 1 1 280px; }
   .res-row small { color: var(--muted); display: block; }
   .ok-txt { color: #6EE7A8; font-weight: 700; font-size: 12.5px; }
@@ -153,6 +164,11 @@
   .warnbox li { margin: 4px 0; }
   .tnote { margin-top: 6px; padding: 6px 8px; border-left: 3px solid var(--gold); background: rgba(232,181,74,.08);
            font-size: 12.5px; white-space: pre-line; }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+  .fchip { background: rgba(10,22,52,.7); border: 1px solid rgba(120,180,255,.25); color: var(--text); border-radius: 999px;
+           padding: 5px 12px; font: 600 12.5px var(--body); cursor: pointer; }
+  .fchip.on { background: rgba(232,181,74,.18); border-color: var(--gold); color: var(--gold-hi); }
+  .fchip:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   .req { border: 1px solid rgba(232,181,74,.45); border-radius: 8px; padding: 12px; display: grid; gap: 6px; }
   .req + .req { margin-top: 10px; }
   .req b { font-weight: 800; }
@@ -224,6 +240,7 @@
     <button class="tab hidden" role="tab" data-tab="audit" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6V2Zm8 1.5V8h4.5L14 3.5ZM8 12h10v2H8zm0 4h10v2H8zm0-8h5v2H8z"/></svg>Журнал</button>
     <button class="tab mgr-only" role="tab" data-tab="channel" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 3 2 10.5l6.5 2.3L18 6l-7.3 8.4.3 6.6 3.4-4.3 4.6 3.3L21 3Z"/></svg>Канал</button>
     <button class="tab mgr-only" role="tab" data-tab="settings" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>Настройки</button>
+    <button class="tab" role="tab" data-tab="archive" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h18v5H3zm1 6h16v12H4zm5 3v2h6v-2z"/></svg>Архив</button>
     <button class="tab" role="tab" data-tab="profile" aria-selected="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 5.5V22h18v-2.5c0-3-4-5.5-9-5.5Z"/></svg>Профиль</button>
     <button class="tab" type="button" id="logout"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3H4v18h6v-2H6V5h4V3Zm5 4-1.4 1.4 2.6 2.6H9v2h7.2l-2.6 2.6L15 17l5-5-5-5Z"/></svg>Выйти</button>
     <div class="spacer"></div>
@@ -275,6 +292,11 @@
       <p class="note" id="bHint" style="margin:0 0 10px"></p>
       <div class="champ hidden" id="bChamp"><span class="crown-ic" style="width:34px;height:20px;background:linear-gradient(180deg,var(--gold-hi),var(--gold-deep));clip-path:polygon(0 100%,6% 25%,28% 60%,50% 0,72% 60%,94% 25%,100% 100%)"></span><span class="gold-text" id="bChampName"></span></div>
       <div class="bracket" id="bracket"></div>
+      <div class="img-tools mgr-only hidden" id="bImgTools">
+        <button class="btn ghost" type="button" id="bImgDownload">Скачать картинку сетки</button>
+        <button class="btn ghost" type="button" id="bImgPost">Опубликовать картинку в канале</button>
+        <span class="note" style="margin:0">PNG с названиями команд, счётом и призёрами — без времени и кодов лобби.</span>
+      </div>
     </section>
   </div>
 
@@ -332,6 +354,13 @@
         <a class="btn ghost mgr-only" id="csv">Скачать CSV</a>
         <button class="btn ghost mgr-only" id="resync" type="button">Пересобрать Google Таблицу</button>
       </div>
+      <div class="filters" role="group" aria-label="Фильтр команд" id="tFilters">
+        <button type="button" class="fchip on" data-f="all">Все</button>
+        <button type="button" class="fchip" data-f="nocheck">Не отметились</button>
+        <button type="button" class="fchip" data-f="note">С заметкой</button>
+        <button type="button" class="fchip" data-f="request">Запрос замены</button>
+        <button type="button" class="fchip" data-f="dup">Двойной игрок</button>
+      </div>
       <table id="teamsTable">
         <thead><tr><th>№</th><th>Команда</th><th>Состав</th><th>Telegram</th><th></th></tr></thead>
         <tbody id="rows"></tbody>
@@ -355,13 +384,29 @@
       </form>
     </section>
     <section class="frame">
+      <h2 class="gold-text">Правила турнира и призы</h2>
+      <p class="note" style="margin:0 0 14px">Бот показывает правила по команде /rules на языке капитана. Пустое поле — бот покажет стандартные правила регистрации. Призы попадут в пост с итогами.</p>
+      <form id="textsForm" class="stack">
+        <div class="grid2 tight">
+          <div><label for="tRu">Правила на русском</label><textarea id="tRu" maxlength="3500" rows="9" placeholder="📜 Регламент Exotic Cup…"></textarea><small class="note counter" id="tRuCount"></small></div>
+          <div><label for="tUz">Правила на узбекском</label><textarea id="tUz" maxlength="3500" rows="9" placeholder="📜 Exotic Cup reglamenti…"></textarea><small class="note counter" id="tUzCount"></small></div>
+        </div>
+        <div class="prize-row">
+          <div><label for="tP1">🥇 Приз за 1 место</label><input id="tP1" maxlength="40" placeholder="5 000 💎"></div>
+          <div><label for="tP2">🥈 Приз за 2 место</label><input id="tP2" maxlength="40" placeholder="3 000 💎"></div>
+          <div><label for="tP3">🥉 Приз за 3 место</label><input id="tP3" maxlength="40" placeholder="2 000 💎"></div>
+        </div>
+        <button class="btn" type="submit">Сохранить правила и призы</button>
+      </form>
+    </section>
+    <section class="frame">
       <h2 class="gold-text">Режим стримера</h2>
       <p class="note" style="margin:0 0 14px">Для показа панели на стриме. У всех админов, включая судей, размываются контакты и Telegram капитанов, игровые ID и серверы, коды лобби и судьи, заметки, запросы замены и детали журнала. Названия команд, ники, счёт и сетка остаются видны.</p>
       <button class="btn" type="button" id="streamToggle">Включить режим стримера</button>
     </section>
     <section class="frame danger-zone owner-only hidden">
       <h2 class="gold-text">Завершить турнир</h2>
-      <p class="note" style="margin:0 0 14px">Удаляет все команды, сетку и запросы замены, чтобы начать следующий турнир. Админы, каналы и лимит остаются. Google Таблица тоже очистится. Сначала скачайте архив.</p>
+      <p class="note" style="margin:0 0 14px">Сохраняет итоги во вкладку «Архив» (призёры, сетка и составы — без контактов и заметок), затем удаляет команды, сетку и запросы замены, чтобы начать следующий турнир. Админы, каналы, правила и лимит остаются. Google Таблица тоже очистится.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a class="btn ghost" id="archiveCsv">Скачать архив (команды и результаты)</a>
         <button class="btn danger" type="button" id="resetBtn">Завершить турнир</button>
@@ -451,6 +496,18 @@
         <p class="note">Бот записывает число подписчиков раз в день. Просмотры и охват постов Telegram показывает только в статистике самого канала.</p>
       </section>
     </div>
+    <section class="frame" id="podBox">
+      <h2 class="gold-text">Итоги турнира</h2>
+      <p class="note" id="podStatus" style="margin:0 0 12px">—</p>
+      <div class="grid2 tight">
+        <pre class="preview" id="podPost"></pre>
+        <div class="stack">
+          <button class="btn" type="button" id="podPublish">Опубликовать итоги</button>
+          <button class="btn danger hidden" type="button" id="podDelete">Удалить пост с итогами</button>
+          <p class="note" style="margin:0">Если результат финала публикуется в канал, итоги выйдут сами сразу после него. Призы меняются в «Настройках».</p>
+        </div>
+      </div>
+    </section>
     <section class="frame">
       <h2 class="gold-text">Результаты матчей</h2>
       <div id="chResults"></div>
@@ -468,6 +525,21 @@
         <pre class="preview" id="chPreview"></pre>
       </section>
     </div>
+  </div>
+
+  <div id="tab-archive" class="hidden">
+    <section class="frame">
+      <h2 class="gold-text">Прошедшие турниры</h2>
+      <div id="arList"></div>
+    </section>
+    <section class="frame hidden" id="arView">
+      <div class="btools"><h2 class="gold-text" id="arTitle" style="margin:0">—</h2><button class="btn ghost" type="button" id="arCsv">Скачать CSV</button></div>
+      <p class="note" id="arWhen" style="margin:0 0 10px"></p>
+      <div class="champ" id="arPodium"></div>
+      <div class="bracket" id="arBracket"></div>
+      <h3 class="gold-text" style="margin:18px 0 8px">Команды</h3>
+      <div class="tbl-wrap"><table><thead><tr><th>№</th><th>Команда</th><th>Капитан</th><th>Основной состав</th></tr></thead><tbody id="arTeams"></tbody></table></div>
+    </section>
   </div>
 
   <div id="tab-audit" class="hidden">
@@ -546,7 +618,7 @@
   }
 
   // ---------- вкладки ----------
-  const TABS = ["home", "teams", "bracket", "channel", "settings", "profile", "admins", "audit"];
+  const TABS = ["home", "teams", "bracket", "channel", "settings", "archive", "profile", "admins", "audit"];
   function openTab(name) {
     TABS.forEach((t) => {
       $("tab-" + t).classList.toggle("hidden", t !== name);
@@ -559,6 +631,7 @@
     if (name === "admins") loadAdmins();
     if (name === "audit") loadAudit();
     if (name === "channel") loadChannel();
+    if (name === "archive") loadArchive();
     api("/me").then((m) => applyStreamer(!!m.streamer)).catch(() => {});
   }
   document.querySelectorAll(".tab[data-tab]").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
@@ -602,9 +675,18 @@
   });
 
   // ---------- команды ----------
+  let teamFilter = "all", requestIds = new Set(), dupIds = new Set();
+  const FILTERS = {
+    all: () => true,
+    nocheck: (t) => !t.checked_in,
+    note: (t) => !!t.note,
+    request: (t) => requestIds.has(t.id),
+    dup: (t) => dupIds.has(t.id),
+  };
   function renderTeams() {
     const q = $("q").value.trim().toLowerCase();
-    const list = teams.filter((t) => !q || JSON.stringify([t.team_name, t.captain, t.contact, t.tg_username, String(t.tg_id), t.players]).toLowerCase().includes(q));
+    const list = teams.filter((t) => FILTERS[teamFilter](t) &&
+      (!q || JSON.stringify([t.team_name, t.captain, t.contact, t.tg_username, String(t.tg_id), t.players]).toLowerCase().includes(q)));
     const body = $("rows"); body.replaceChildren();
     if (!list.length) {
       const tr = el("tr"), td = el("td", "empty", teams.length ? "Ничего не найдено" : "Пока ни одной заявки. Как только капитан отправит форму, команда появится здесь.");
@@ -695,6 +777,8 @@
       renderCheckin(!!j.checkin_open);
       renderRequests(j.requests || []);
       renderDuplicates(j.duplicates || []);
+      requestIds = new Set((j.requests || []).map((x) => x.team_id));
+      dupIds = new Set((j.duplicates || []).flatMap((d) => d.entries.map((e) => e.team_id)));
       renderWaitlist(j.waitlist || []);
       $("count").textContent = `${j.taken} / ${j.max_teams}`;
       $("countHint").textContent = j.taken >= j.max_teams ? "Мест нет — регистрация закрыта" : `Свободно мест: ${j.max_teams - j.taken}`;
@@ -793,8 +877,11 @@
 
   // ---------- сетка ----------
   let bracketToken = null;
+  let lastBracket = null;
   function renderBracket(b) {
     bracketToken = b.token || null;
+    lastBracket = b;
+    $("bImgTools").classList.toggle("hidden", b.state !== "locked");
     $("bState").textContent = "Сетка: " + STATE_RU[b.state];
     $("bState").className = "badge-state st-" + b.state;
     $("bBuild").textContent = b.state === "draft" ? "Перемешать" : "Собрать сетку";
@@ -887,9 +974,11 @@
   $("archiveCsv").href = BASE + "/api/archive.csv";
   $("resetBtn").addEventListener("click", () => {
     openMatchDialog("Завершить турнир?",
-      "Все команды, сетка и запросы замены будут удалены без возможности восстановления. Сначала скачайте архив. Чтобы подтвердить, впишите слово ЗАВЕРШИТЬ.",
-      [field("mdConfirm", "Подтверждение", "text", "", { required: true, autocomplete: "off", placeholder: "ЗАВЕРШИТЬ" })],
-      async () => { await send("/tournament/reset", "POST", { confirm: $("mdConfirm").value }); toast("Турнир завершён, можно начинать новый", true); });
+      "Итоги сохранятся во вкладке «Архив», а команды, сетка и запросы замены будут удалены. Чтобы подтвердить, впишите слово ЗАВЕРШИТЬ.",
+      [field("mdTitle2", "Название для архива", "text", `EXOTIC CUP ${new Date().toLocaleDateString("ru-RU")}`, { maxLength: 80, autocomplete: "off" }),
+       field("mdConfirm", "Подтверждение", "text", "", { required: true, autocomplete: "off", placeholder: "ЗАВЕРШИТЬ" })],
+      async () => { await send("/tournament/reset", "POST", { confirm: $("mdConfirm").value, title: $("mdTitle2").value.trim() });
+                    toast("Турнир сохранён в архив и завершён", true); });
   });
   const signed = (n) => n === null || n === undefined ? "—" : (n > 0 ? `+${n}` : String(n));
   function renderChannel(j) {
@@ -928,8 +1017,26 @@
     }) : [el("p", "note", "Сыгранных матчей пока нет.")]));
   }
   async function loadChannel() {
-    try { renderChannel(await api("/channel")); } catch (e) { toast(e.message); }
+    try { renderChannel(await api("/channel")); renderPodium(await api("/podium")); } catch (e) { toast(e.message); }
   }
+  // ---------- итоги турнира ----------
+  function renderPodium(j) {
+    const pd = j.podium || {};
+    $("podStatus").className = "note " + (j.posted ? "ok-txt" : "");
+    $("podStatus").textContent = j.posted ? "✓ Пост с итогами опубликован в канале."
+      : j.ready ? `Итоги готовы: 🥇 ${pd.first} · 🥈 ${pd.second}${pd.third ? " · 🥉 " + pd.third : ""}.`
+      : "Итоги появятся после финала и матча за 3-е место. Пока показан пример поста.";
+    $("podPost").textContent = j.post || j.preview || "";
+    $("podPublish").classList.toggle("hidden", !!j.posted);
+    $("podPublish").disabled = !j.ready;
+    $("podDelete").classList.toggle("hidden", !j.posted);
+  }
+  $("podPublish").addEventListener("click", () => ask("Опубликовать итоги?", "Пост с призёрами и составом чемпиона появится в канале.", "Опубликовать", async () => {
+    try { renderPodium(await send("/podium/publish", "POST")); toast("Итоги опубликованы", true); } catch (e) { toast(e.message); }
+  }));
+  $("podDelete").addEventListener("click", () => ask("Удалить пост с итогами?", "Пост исчезнет из канала. Опубликовать его можно будет снова.", "Удалить", async () => {
+    try { renderPodium(await send("/podium/unpublish", "POST")); toast("Пост удалён", true); } catch (e) { toast(e.message); }
+  }));
   bindForm("chForm", async () => {
     renderChannel(await send("/channel", "POST", { channel: $("chName").value.trim() }));
     toast("Канал сохранён", true);
@@ -953,9 +1060,175 @@
     catch (e) { toast(e.message); }
   });
   async function loadSettings() {
-    try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; $("sSp").value = j.youtube_sponsor || ""; }
+    try { const j = await api("/settings"); $("sTg").value = j.tg_channel; $("sYt").value = j.youtube_url; $("sSp").value = j.youtube_sponsor || "";
+          fillTexts(await api("/texts")); }
     catch (e) { toast(e.message); }
   }
+  // ---------- правила и призы ----------
+  const countRules = (id) => { $(id + "Count").textContent = `${$(id).value.length} / 3500`; };
+  ["tRu", "tUz"].forEach((id) => $(id).addEventListener("input", () => countRules(id)));
+  function fillTexts(j) {
+    $("tRu").value = j.rules_ru || ""; $("tUz").value = j.rules_uz || "";
+    $("tP1").value = j.prize_1 || ""; $("tP2").value = j.prize_2 || ""; $("tP3").value = j.prize_3 || "";
+    countRules("tRu"); countRules("tUz");
+  }
+  bindForm("textsForm", async () => {
+    fillTexts(await send("/texts", "POST", { rules_ru: $("tRu").value, rules_uz: $("tUz").value,
+                                            prize_1: $("tP1").value, prize_2: $("tP2").value, prize_3: $("tP3").value }));
+    toast("Правила и призы сохранены", true);
+  });
+
+  // ---------- картинка сетки ----------
+  function fitText(ctx, text, max) {
+    if (ctx.measureText(text).width <= max) return text;
+    let t = text;
+    while (t.length > 1 && ctx.measureText(t + "…").width > max) t = t.slice(0, -1);
+    return t + "…";
+  }
+  async function bracketPng(b, scale) {
+    try { await document.fonts.ready; } catch (e) { /* шрифты не обязательны */ }
+    const THIRD = "Матч за 3-е место";
+    const main = b.rounds.filter((r) => r.title !== THIRD), third = b.rounds.find((r) => r.title === THIRD);
+    const colW = 250, gapX = 44, boxH = 58, gapY = 18, top = 120, pad = 40;
+    const first = Math.max(1, main[0] ? main[0].matches.length : 1);
+    const bodyH = first * (boxH + gapY);
+    const cols = main.length + (third ? 1 : 0);
+    const W = pad * 2 + cols * colW + (cols - 1) * gapX, H = top + bodyH + 110;
+    const c = document.createElement("canvas"); c.width = Math.round(W * scale); c.height = Math.round(H * scale);
+    const ctx = c.getContext("2d"); ctx.scale(scale, scale);
+    ctx.fillStyle = "#071430"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#E8B54A"; ctx.fillRect(0, 0, W, 6); ctx.fillRect(0, H - 6, W, 6);
+    ctx.textBaseline = "middle"; ctx.textAlign = "center";
+    ctx.fillStyle = "#FFE3A3"; ctx.font = "900 34px Unbounded, 'Arial Black', sans-serif";
+    ctx.fillText("EXOTIC CUP", W / 2, 46);
+    ctx.fillStyle = "#9AA8CC"; ctx.font = "600 15px Manrope, system-ui, sans-serif";
+    ctx.fillText("Сетка турнира · Mobile Legends 5×5", W / 2, 82);
+    const centers = [];
+    const drawMatch = (m, x, y) => {
+      ctx.fillStyle = "#0E2150"; ctx.strokeStyle = "rgba(232,181,74,.55)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(x, y, colW, boxH, 8); ctx.fill(); ctx.stroke();
+      ["a", "b"].forEach((k, i) => {
+        const t = m[k], yy = y + boxH / 4 + i * boxH / 2, win = m.winner === k;
+        if (win) { ctx.fillStyle = "rgba(232,181,74,.18)"; ctx.fillRect(x + 1, y + 1 + i * boxH / 2, colW - 2, boxH / 2 - 2); }
+        ctx.textAlign = "left"; ctx.font = (win ? "800 " : "600 ") + "14px Manrope, system-ui, sans-serif";
+        ctx.fillStyle = !t ? "#5F6E94" : win ? "#FFE3A3" : m.winner ? "#7F8BAD" : "#E6ECFF";
+        ctx.fillText(fitText(ctx, t ? t.name : (m.bye ? "пропуск" : "—"), colW - 54), x + 12, yy);
+        if (m.score) { ctx.textAlign = "right"; ctx.font = "800 14px Unbounded, sans-serif"; ctx.fillText(String(m.score[i]), x + colW - 12, yy); }
+        else if (win && m.technical) { ctx.textAlign = "right"; ctx.font = "700 11px Manrope, sans-serif"; ctx.fillText("ТП", x + colW - 12, yy); }
+      });
+      ctx.strokeStyle = "rgba(120,180,255,.18)"; ctx.beginPath(); ctx.moveTo(x + 8, y + boxH / 2); ctx.lineTo(x + colW - 8, y + boxH / 2); ctx.stroke();
+    };
+    main.forEach((rd, ri) => {
+      const x = pad + ri * (colW + gapX), n = Math.max(1, rd.matches.length), slot = bodyH / n;
+      ctx.textAlign = "center"; ctx.fillStyle = "#FFE3A3"; ctx.font = "800 13px Unbounded, sans-serif";
+      ctx.fillText(rd.title, x + colW / 2, top - 14);
+      centers[ri] = rd.matches.map((m, mi) => {
+        const y = top + mi * slot + (slot - boxH) / 2;
+        drawMatch(m, x, y);
+        return { x, y: y + boxH / 2 };
+      });
+      if (ri > 0) {
+        ctx.strokeStyle = "rgba(232,181,74,.45)"; ctx.lineWidth = 1.5;
+        centers[ri].forEach((to, mi) => [centers[ri - 1][2 * mi], centers[ri - 1][2 * mi + 1]].filter(Boolean).forEach((from) => {
+          const mid = from.x + colW + gapX / 2;
+          ctx.beginPath(); ctx.moveTo(from.x + colW, from.y); ctx.lineTo(mid, from.y); ctx.lineTo(mid, to.y); ctx.lineTo(to.x, to.y); ctx.stroke();
+        }));
+      }
+    });
+    if (third) {
+      const x = pad + main.length * (colW + gapX), y = top + bodyH / 2 - boxH / 2;
+      ctx.textAlign = "center"; ctx.fillStyle = "#FFE3A3"; ctx.font = "800 13px Unbounded, sans-serif";
+      ctx.fillText(third.title, x + colW / 2, y - 16);
+      third.matches.forEach((m) => drawMatch(m, x, y));
+    }
+    const pd = b.podium || {};
+    const line = [pd.first && `🥇 ${pd.first}`, pd.second && `🥈 ${pd.second}`, pd.third && `🥉 ${pd.third}`].filter(Boolean).join("     ");
+    ctx.textAlign = "center"; ctx.fillStyle = "#FFE3A3"; ctx.font = "800 18px Unbounded, sans-serif";
+    ctx.fillText(line || "Турнир продолжается", W / 2, H - 52);
+    return c.toDataURL("image/png");
+  }
+  async function bracketImage() {
+    if (!lastBracket || lastBracket.state !== "locked") throw new Error("Сначала закрепите сетку");
+    let url = await bracketPng(lastBracket, 2);
+    if (url.length > 1300000) url = await bracketPng(lastBracket, 1.25);
+    if (url.length > 1300000) url = await bracketPng(lastBracket, 1);
+    return url;
+  }
+  $("bImgDownload").addEventListener("click", async () => {
+    try { const a = el("a"); a.href = await bracketImage(); a.download = "exotic-cup-bracket.png"; document.body.append(a); a.click(); a.remove(); }
+    catch (e) { toast(e.message); }
+  });
+  $("bImgPost").addEventListener("click", () => ask("Опубликовать картинку сетки?", "В канал результатов уйдёт PNG с текущей сеткой.", "Опубликовать", async () => {
+    try { await send("/bracket/image", "POST", { png: await bracketImage() }); toast("Картинка сетки опубликована", true); } catch (e) { toast(e.message); }
+  }));
+
+  // ---------- архив ----------
+  function staticBracket(box, b) {
+    box.replaceChildren();
+    (b.rounds || []).forEach((rd) => {
+      const col = el("div", "round"), cells = el("div", "cells");
+      col.append(el("h3", null, rd.title));
+      rd.matches.forEach((m) => {
+        if (m.bye) return;
+        const card = el("div", "match");
+        card.append(el("div", "no", `Матч #${m.no}`));
+        ["a", "b"].forEach((k, i) => {
+          const t = m[k], row = el("div", "mside");
+          if (!t) { row.classList.add("tbd"); row.append(el("span", null, "—")); }
+          else {
+            row.append(el("span", null, t.name));
+            if (m.score) row.append(el("span", "mscore", String(m.score[i])));
+            if (m.winner) row.classList.add(m.winner === k ? "win" : "lose");
+          }
+          card.append(row);
+        });
+        cells.append(card);
+      });
+      col.append(cells); box.append(col);
+    });
+    if (!(b.rounds || []).length) box.append(el("p", "note", "Сетку в этом турнире не собирали."));
+  }
+  async function loadArchive() {
+    try {
+      const list = await api("/archive");
+      $("arList").replaceChildren(...(list.length ? list.map((a) => {
+        const row = el("div", "ar-row"), what = el("div", "what");
+        what.append(el("b", null, a.title),
+                    el("small", null, `${a.finished} · команд: ${a.teams_count}` + (a.champion ? ` · 🥇 ${a.champion}` : "")
+                                      + (a.second ? ` · 🥈 ${a.second}` : "") + (a.third ? ` · 🥉 ${a.third}` : "")));
+        row.append(what, btn("Открыть", null, () => openArchive(a.id)));
+        return row;
+      }) : [el("p", "note", "Архив пуст. Итоги появятся здесь после кнопки «Завершить турнир» в настройках.")]));
+    } catch (e) { toast(e.message); }
+  }
+  let archiveOpen = null;
+  async function openArchive(id) {
+    try {
+      const v = archiveOpen = await api(`/archive/${id}`);
+      $("arView").classList.remove("hidden");
+      $("arTitle").textContent = v.title; $("arWhen").textContent = `Завершён ${v.finished}`;
+      const pd = v.podium || {};
+      $("arPodium").textContent = [pd.first && `🥇 ${pd.first}`, pd.second && `🥈 ${pd.second}`, pd.third && `🥉 ${pd.third}`].filter(Boolean).join("   ") || "Призёров нет";
+      staticBracket($("arBracket"), v.bracket || {});
+      $("arTeams").replaceChildren(...v.teams.map((t) => {
+        const tr = el("tr");
+        tr.append(el("td", "n", String(t.place)), el("td", null, t.team_name), el("td", null, t.captain),
+                  el("td", null, (t.players.main || []).map((p) => p.nick).join(", ")));
+        return tr;
+      }));
+      $("arView").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) { toast(e.message); }
+  }
+  $("arCsv").addEventListener("click", () => {
+    if (!archiveOpen) return;
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [["Место", "Команда", "Капитан", "Игрок", "Игровой ID", "Сервер"].map(q).join(";")];
+    archiveOpen.teams.forEach((t) => [...(t.players.main || []), ...(t.players.subs || [])].forEach((p) =>
+      rows.push([t.place, t.team_name, t.captain, p.nick, p.game_id, p.server].map(q).join(";"))));
+    const a = el("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + rows.join("\n")], { type: "text/csv" }));
+    a.download = `${archiveOpen.title.replace(/[^\p{L}\p{N} _-]/gu, "") || "archive"}.csv`;
+    document.body.append(a); a.click(); a.remove();
+  });
   bindForm("settingsForm", async () => {
     const j = await send("/settings", "POST", { tg_channel: $("sTg").value.trim(), youtube_url: $("sYt").value.trim(),
                                                youtube_sponsor: $("sSp").value.trim() });
@@ -1081,6 +1354,12 @@
       catch (e) { toast(e.message); loadBracket(); }
     }));
   $("q").addEventListener("input", renderTeams);
+  $("tFilters").addEventListener("click", (e) => {
+    const b = e.target.closest(".fchip"); if (!b) return;
+    teamFilter = b.dataset.f;
+    document.querySelectorAll("#tFilters .fchip").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    renderTeams();
+  });
 
   // ---------- админы ----------
   async function loadAdmins() {

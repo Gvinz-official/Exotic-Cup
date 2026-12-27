@@ -92,6 +92,29 @@ def handler(route, request):
                                    "youtube_sponsor": "https://www.youtube.com/@HellDrinkersTV", "post_channel": "@ExoticMLBB"})
     if path == "/panel-test/api/me":
         return route.fulfill(json=STATE["me"])
+    if path == "/panel-test/api/texts":
+        if request.method == "POST":
+            POSTS.append((path, json.loads(request.post_data or "null")))
+        return route.fulfill(json={"rules_ru": "📜 Регламент: BO1 до 1/16", "rules_uz": "", "prize_1": "", "prize_2": "", "prize_3": "1 500 💎"})
+    if path.startswith("/panel-test/api/podium"):
+        if request.method == "POST":
+            POSTS.append((path, None))
+        posted = path.endswith("/publish")
+        return route.fulfill(json={"podium": {"first": "Dawn Breakers", "second": "Frost Wolves", "third": "Ice Kings"},
+                                   "ready": True, "posted": posted, "prizes": ["", "", ""],
+                                   "post": "🏆 EXOTIC CUP — ИТОГИ ТУРНИРА\n🥇 1 место — Dawn Breakers · 5 000 💎", "preview": "пример"})
+    if path == "/panel-test/api/bracket/image":
+        POSTS.append((path, {"png_ok": json.loads(request.post_data)["png"].startswith("data:image/png;base64,")}))
+        return route.fulfill(json={"ok": True})
+    if path == "/panel-test/api/archive":
+        return route.fulfill(json=[{"id": 3, "finished": "27.12.2026 22:10", "title": "EXOTIC CUP #1", "champion": "Dawn Breakers",
+                                    "second": "Frost Wolves", "third": "Ice Kings", "teams_count": 16}])
+    if path == "/panel-test/api/archive/3":
+        return route.fulfill(json={"id": 3, "finished": "27.12.2026 22:10", "title": "EXOTIC CUP #1",
+                                   "podium": {"first": "Dawn Breakers", "second": "Frost Wolves", "third": "Ice Kings"},
+                                   "teams": [{"place": 1, "team_name": "Dawn Breakers", "captain": "Cap", "players": {"main": [{"nick": "Hero1", "game_id": "1", "server": "1"}], "subs": []}}],
+                                   "bracket": {"rounds": [{"title": "Финал", "matches": [{"no": 1, "a": {"name": "Dawn Breakers"}, "b": {"name": "Frost Wolves"},
+                                                                                         "winner": "a", "score": [3, 1], "bye": False}]}]}})
     if path == "/panel-test/api/admins":
         return route.fulfill(json={"admins": [
             {"id": 1, "login": "boss", "is_owner": True, "active": True, "twofa": True, "created": "03.12.2026 22:10"},
@@ -105,6 +128,7 @@ def handler(route, request):
     if path == "/api/bracket":
         return route.fulfill(json=BRACKET)
     if path == "/api/register":
+        POSTS.append((path, json.loads(request.post_data or "null")))
         return route.fulfill(json={"ok": True, "place": 13, "total": 13, "max_teams": 32})
     if path.startswith("/panel-test/api/teams/") and path.endswith("/roster"):
         body = json.loads(request.post_data or "{}")
@@ -200,6 +224,32 @@ with sync_playwright() as pw:
     pg.click("#submit")
     pg.wait_for_timeout(900)
     pg.screenshot(path=OUT / "4-victory.png")
+    assert POSTS[-1][0] == "/api/register" and POSTS[-1][1]["lang"] == "ru", POSTS[-1]
+    # узбекский: переключатель, тексты формы и язык в заявке
+    pg = page(**mobile)
+    pg.goto("http://ec.test/")
+    pg.wait_for_timeout(300)
+    pg.click('.lang-switch [data-lang="uz"]')
+    pg.wait_for_timeout(150)
+    assert pg.get_attribute("html", "lang") == "uz" and pg.get_attribute('.lang-switch [data-lang="uz"]', "aria-pressed") == "true"
+    assert "obuna" in pg.inner_text("#stepTg b").lower() and pg.inner_text("#tgOpen") == "Kanalni ochish"
+    pg.screenshot(path=OUT / "1c-home-uz.png", full_page=True)
+    pg.evaluate("document.getElementById('startBtn').disabled = false")
+    pg.click("#startBtn")
+    pg.wait_for_timeout(150)
+    assert pg.inner_text('label[for="team_name"]') == "Jamoa nomi" and pg.inner_text("#slot-jungle b") == "O‘rmon"
+    assert pg.get_attribute('#slot-exp [data-f="game_id"]', "placeholder") == "O‘yin ID"
+    pg.click("#submit")
+    pg.wait_for_timeout(150)
+    assert "maydonini to‘ldiring" in pg.inner_text("#toast"), pg.inner_text("#toast")
+    pg.fill("#team_name", "Uz Team"); pg.fill("#captain", "Sardor"); pg.fill("#contact", "@sardor")
+    for i, (nk, gi) in enumerate(zip(pg.query_selector_all('#mainSlots [data-f="nick"]'), pg.query_selector_all('#mainSlots [data-f="game_id"]'))):
+        nk.fill(f"Uz{i}"); gi.fill("5550000" + str(i))
+    pg.screenshot(path=OUT / "2b-form-uz.png", full_page=True)
+    pg.click("#submit")
+    pg.wait_for_timeout(600)
+    assert POSTS[-1][0] == "/api/register" and POSTS[-1][1]["lang"] == "uz", POSTS[-1]
+    assert "O‘rin" in pg.inner_text("#vSeat") and pg.inner_text("#vClose") == "Tayyor"
 
     STATE["status"] = {"taken": 32, "max_teams": 32, "open": False, "waitlist": True, "waiting": 2, "registration_open": True,
                        "bracket_state": "none", "my_team": None, "my_waitlist": None, "requirements": {}}
@@ -232,6 +282,15 @@ with sync_playwright() as pw:
     assert "<b>Frost</b>" in pg.inner_text("#matchCard") and pg.query_selector("#matchCard b") is None, "match xss"
     assert pg.is_visible("#checkinBtn") and "325554" in pg.inner_text("#matchCard")
     pg.screenshot(path=OUT / "6-mine.png", full_page=True)
+    pg.click('.lang-switch [data-lang="uz"]')
+    pg.wait_for_timeout(150)
+    card = pg.inner_text("#matchCard")
+    assert "Sizning o‘yiningiz" in card and "Yarim final" in card and "25-dekabr, 19:00" in card and "Hakam: Ravil" in card, card
+    assert pg.inner_text("#homeTitle") == "Siz turnirdasiz" and pg.inner_text("#checkinBtn") == "✅ Joydamiz"
+    pg.screenshot(path=OUT / "6d-mine-uz.png", full_page=True)
+    pg.click('.lang-switch [data-lang="ru"]')
+    pg.wait_for_timeout(150)
+    assert "Ваш матч" in pg.inner_text("#matchCard")
     pg.click("#checkinBtn")
     pg.wait_for_timeout(300)
     assert POSTS[-1][0] == "/api/checkin"
@@ -279,6 +338,14 @@ with sync_playwright() as pw:
     pg.screenshot(path=OUT / "7b-admin-bracket.png", full_page=True)
     assert "2" in pg.inner_text(".mscore >> nth=1"), "score shown"
     assert "Матч за 3-е место" in pg.inner_text("#bracket"), "third place column"
+    assert pg.is_visible("#bImgTools")
+    with pg.expect_download() as dl:
+        pg.click("#bImgDownload")
+    path_png = OUT / "21-bracket-image.png"
+    dl.value.save_as(path_png)
+    assert path_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and path_png.stat().st_size < 1_000_000
+    pg.click("#bImgPost"); pg.wait_for_timeout(200); pg.click("#okBtn"); pg.wait_for_timeout(800)
+    assert POSTS[-1] == ("/panel-test/api/bracket/image", {"png_ok": True}), POSTS[-1]
     pg.click('.win-btn:text-is("Победа") >> nth=1')
     pg.wait_for_timeout(300)
     assert pg.is_checked("#mdPub") and "@ExoticMLBB" in pg.inner_text("#mdFields")
@@ -312,7 +379,10 @@ with sync_playwright() as pw:
     assert pg.inner_text("#chMembers") == "1250" and pg.inner_text("#chDay") == "+14" and pg.inner_text("#chPosted") == "1 из 2"
     assert "Ice <b>Kings</b>" in pg.inner_text("#chResults") and pg.query_selector("#chResults b b") is None, "results xss"
     assert len(pg.query_selector_all("#chChart .bar")) == 20 and "Бот может публиковать" in pg.inner_text("#chStatus")
+    assert "ИТОГИ ТУРНИРА" in pg.inner_text("#podPost") and "Dawn Breakers" in pg.inner_text("#podStatus")
     pg.screenshot(path=OUT / "17-channel.png", full_page=True)
+    pg.click("#podPublish"); pg.wait_for_timeout(200); pg.click("#okBtn"); pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/podium/publish", None) and pg.is_visible("#podDelete") and not pg.is_visible("#podPublish")
     pg.click('#chResults .mini-btn:text-is("Опубликовать")')
     pg.wait_for_timeout(300)
     assert POSTS[-1][0] == "/panel-test/api/matches/4/publish", POSTS[-1]
@@ -332,15 +402,35 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(300)
     assert POSTS[-1] == ("/panel-test/api/streamer", {"on": False}) and not pg.is_visible("#streamBadge")
     assert pg.is_visible("#resetBtn"), "owner sees finish tournament"
+    assert pg.input_value("#tRu").startswith("📜 Регламент") and pg.input_value("#tP3") == "1 500 💎"
+    assert pg.inner_text("#tRuCount").endswith("/ 3500")
     pg.screenshot(path=OUT / "7d-settings.png", full_page=True)
+    pg.fill("#tUz", "Qoidalar"); pg.fill("#tP1", "6 000 💎")
+    pg.click("#textsForm .btn"); pg.wait_for_timeout(300)
+    assert POSTS[-1][0] == "/panel-test/api/texts" and POSTS[-1][1]["rules_uz"] == "Qoidalar" and POSTS[-1][1]["prize_1"] == "6 000 💎", POSTS[-1]
     pg.click("#resetBtn")
+    pg.fill("#mdTitle2", "Exotic Cup #1")
     pg.fill("#mdConfirm", "ЗАВЕРШИТЬ")
     pg.click("#mdOk")
     pg.wait_for_timeout(300)
-    assert POSTS[-1] == ("/panel-test/api/tournament/reset", {"confirm": "ЗАВЕРШИТЬ"}), POSTS[-1]
+    assert POSTS[-1] == ("/panel-test/api/tournament/reset", {"confirm": "ЗАВЕРШИТЬ", "title": "Exotic Cup #1"}), POSTS[-1]
+    pg.click('[data-tab="archive"]')
+    pg.wait_for_timeout(300)
+    assert "EXOTIC CUP #1" in pg.inner_text("#arList") and "🥇 Dawn Breakers" in pg.inner_text("#arList")
+    pg.click('#arList .mini-btn')
+    pg.wait_for_timeout(300)
+    assert "🥉 Ice Kings" in pg.inner_text("#arPodium") and "Hero1" in pg.inner_text("#arTeams") and "3" in pg.inner_text("#arBracket")
+    pg.screenshot(path=OUT / "20-archive.png", full_page=True)
     pg.click('[data-tab="teams"]')
     pg.wait_for_timeout(400)
     pg.screenshot(path=OUT / "7-admin.png", full_page=True)
+    rows_all = len(pg.query_selector_all("#rows tr.team-row")) or len(pg.query_selector_all("#rows > tr"))
+    pg.click('#tFilters [data-f="nocheck"]'); pg.wait_for_timeout(150)
+    assert "Dawn Breakers" not in pg.inner_text("#rows") and "<script>alert(1)</script>" in pg.inner_text("#rows"), "filter: not checked in"
+    pg.click('#tFilters [data-f="note"]'); pg.wait_for_timeout(150)
+    assert "Dawn Breakers" in pg.inner_text("#rows") and "<script>alert(1)</script>" not in pg.inner_text("#rows"), "filter: notes"
+    pg.screenshot(path=OUT / "7g-team-filters.png", full_page=True)
+    pg.click('#tFilters [data-f="all"]'); pg.wait_for_timeout(150)
     assert "<script>alert(1)</script>" in pg.inner_text("#rows"), "xss text not shown literally"
     assert pg.query_selector("#rows script") is None and pg.query_selector("#rows img") is None, "markup injected"
     assert "<i>New</i>" in pg.inner_text("#reqList") and pg.query_selector("#reqList i") is None, "request xss"

@@ -81,6 +81,11 @@
   .ghost-wide svg { width: 20px; height: 20px; fill: var(--ice); }
   .ghost-wide:disabled { opacity: .55; cursor: default; }
   .outside { color: var(--muted); font-size: 13px; margin-top: 12px; }
+  .lang-switch { position: absolute; right: 10px; top: calc(10px + env(safe-area-inset-top)); z-index: 3; display: flex;
+                 border: 1px solid rgba(232,181,74,.55); border-radius: 999px; overflow: hidden; background: rgba(8,17,39,.72); }
+  .lang-switch button { background: none; border: 0; color: var(--muted); font: 800 12px var(--body); padding: 7px 12px; cursor: pointer; min-height: 32px; }
+  .lang-switch button[aria-pressed="true"] { background: linear-gradient(180deg, var(--gold-hi), var(--gold)); color: #1a1205; }
+  .lang-switch button:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: -2px; }
   .sign { text-align: center; color: var(--gold-hi); font: 700 13px var(--body); margin: 18px 0 4px; }
   .sign em { font-family: Georgia, serif; font-style: italic; color: var(--gold); }
   .back { background: none; border: 0; color: var(--ice); font: 700 14px var(--body); padding: 14px 0 10px; cursor: pointer; }
@@ -227,6 +232,10 @@
     <img class="hero" src="/static/hero.webp" width="820" height="535" alt="">
     <img class="logo stage-logo" src="/static/logo.webp" width="480" height="480" alt="Exotic Cup">
     <h1 class="sr-only">Exotic Cup — новогодний турнир по Mobile Legends</h1>
+    <div class="lang-switch" role="group" aria-label="Язык / Til">
+      <button type="button" data-lang="ru" aria-pressed="true" lang="ru">RU</button>
+      <button type="button" data-lang="uz" aria-pressed="false" lang="uz">UZ</button>
+    </div>
   </header>
 
   <!-- Главный экран -->
@@ -406,6 +415,137 @@
 <script src="/static/snow.js" defer></script>
 <script>
 (() => {
+  // ---------- языки: русский и узбекский (латиница) ----------
+  const I18N = {
+    ru: {
+      reg: "Регистрация", sub: "Новогодний турнир по Mobile Legends, формат 5\u00a0на\u00a05",
+      info: "Заявку подаёт капитан. Понадобятся название команды, ники и игровые ID пятерых игроков.",
+      seats_loading: "Загружаем места…", wait_h: "Вы в листе ожидания",
+      wait_small: "Если место освободится, организаторы переведут команду в турнир, и бот сразу напишет.",
+      checkin_h: "Чек-ин открыт", checkin_text: "Подтвердите, что команда на месте и готова играть.", checkin_btn: "✅ Мы на месте",
+      swap_btn: "Запросить замену игрока", swap_edit: "Изменить запрос замены",
+      step_tg: "Подпишитесь на Telegram-канал", open_channel: "Открыть канал", check: "Проверить",
+      tg_warn: "Подписка не найдена. Подпишитесь на канал и нажмите «Проверить».",
+      step_yt: "Подпишитесь на YouTube-канал", yt_small: "Откройте канал, подпишитесь и вернитесь сюда", open_yt: "Открыть YouTube",
+      subscribed: "Я подписался", step_sp: "Подпишитесь на канал спонсора",
+      sp_small: "Откройте YouTube спонсора, подпишитесь и вернитесь сюда", open_sp: "Открыть канал спонсора",
+      start: "Начать регистрацию", or: "или", bracket: "Сетка турнира", bracket_preview: "Примерная сетка турнира",
+      outside: "Чтобы зарегистрироваться, откройте форму через кнопку «Регистрация» в боте турнира.",
+      back: "‹ Назад", bracket_sub: "Матчи на вылет: победитель проходит дальше", champion_small: "Чемпион Exotic Cup",
+      swap_title: "Замена игрока",
+      swap_hint: "Напишите, кого заменить, на кого и почему. Организаторы проверят запрос и сами обновят состав, а бот сообщит решение.",
+      sw_who: "Кого заменить", sw_who_ph: "Ник игрока и линия, например Hero1 (лес)",
+      sw_to: "На кого", sw_to_ph: "Ник, игровой ID и сервер нового игрока",
+      sw_why: "Причина", sw_why_ph: "Например: аккаунт продан, потерян доступ", swap_submit: "Отправить запрос",
+      team: "Команда", team_name: "Название команды", team_name_ph: "Например, Dawn Breakers",
+      captain: "Капитан", captain_ph: "Имя или игровой ник", contact: "Связь с капитаном", contact_ph: "@username или телефон",
+      main: "Основной состав", main_hint: "Ник и игровой ID — как в профиле MLBB. Сервер можно не указывать. Пример: 123456789 (1234).",
+      subs: "Запасные", subs_hint: "Необязательно, до двух игроков.", add_sub: "Добавить запасного",
+      submit: "Зарегистрировать команду", victory: "ПОБЕДА", done: "Готово",
+      lanes: [["Опыт", "Линия опыта"], ["Лес", "Лесник"], ["Мид", "Центральная линия"], ["Золото", "Линия золота"], ["Роум", "Поддержка"]],
+      sub_n: "Запасной {n}", sub_desc: "Подменит любого игрока", ph_gid: "Игровой ID", ph_server: "Сервер (необяз.)",
+      nick_lane: "Ник игрока ({lane})", nick_sub: "Ник запасного", remove: "Убрать",
+      seats_free: "Свободно мест: {n}", no_seats: "Мест нет", seats_fail: "Не удалось загрузить места",
+      need_steps: "Сначала выполните условия", join_reserve: "Записаться в резерв", tg_check_name: "{ch} · подписку проверит бот",
+      check_unavailable: "Проверка недоступна",
+      st_upcoming: "Ваш матч", st_waiting: "Ждём соперника", st_lost: "Турнир для вас завершён", st_champion: "Вы чемпионы!",
+      st_second: "2-е место!", st_third: "3-е место!", st_match: "Матч",
+      vs: "против «{o}»", starts: "Начало: {t} (Ташкент)", no_time: "Время пока не назначено — бот пришлёт его сюда.",
+      lobby: "Код лобби", referee: "Судья: {r}", lobby_later: "Код лобби появится здесь и в боте, когда организаторы откроют лобби.",
+      after_match: "После матча отправьте боту скриншот результата.", waiting_p: "Следующий соперник определится после соседнего матча.",
+      lost_p: "Поражение от «{o}». Спасибо за игру!", thanks: "Спасибо за игру!", champ_p: "Поздравляем с победой в Exotic Cup! 🏆",
+      second_p_vs: "Финал против «{o}». Поздравляем со вторым местом! 🥈", second_p: "Поздравляем со вторым местом! 🥈",
+      third_p: "Победа в матче за 3-е место. Поздравляем с бронзой! 🥉",
+      checked: "Вы отметились", checked_text: "Команда на месте с {t}. Ждите время матча.",
+      in_tournament: "Вы в турнире", accepted: "Заявка принята, удачи в матчах!", place: "Место {p}. Заявка от {c}.", sub_short: "Запас {n}",
+      req_pending: "Запрос замены от {c} ждёт решения организаторов:\n{note}\nНовый запрос заменит прежний.",
+      generic_fail: "Не получилось, попробуйте ещё раз", checked_toast: "Команда отмечена",
+      fill_three: "Заполните все три поля", req_sent: "Запрос отправлен организаторам",
+      in_reserve: "Вы в резерве", wait_seat: "Ждём свободное место", wait_text: "Команда «{t}», номер {n} в очереди.",
+      all_taken: "Все места заняты", in_wait: "В листе ожидания: {n}", can_reserve: "Можно записаться в резерв",
+      reserve_info: "Заполните заявку как обычно: команда встанет в очередь резерва. Если место освободится, организаторы переведут её в турнир.",
+      reg_closed: "Регистрация закрыта", bracket_ready: "Сетка готова — смотрите, с кем играете", preparing: "Организаторы готовят сетку",
+      full_info: "Все места заняты. Если место освободится, регистрация откроется снова.",
+      closed_info: "Приём заявок завершён. Следите за новостями турнира в боте.", server_down: "Сервер недоступен",
+      bracket_soon: "Сетка появится, когда организаторы проведут жеребьёвку.",
+      preview_sub: "Примерная сетка на {n} команд: пары появятся после жеребьёвки", finished: "Турнир завершён",
+      bye: "пропуск", tbd: "ожидается", you: "вы", tp: "ТП", tp_title: "Техническая победа",
+      fill_field: "Заполните поле «{f}»", what_nick: "ник (от 2 символов)", what_gid: "игровой ID (5–12 цифр)", what_server: "сервер цифрами",
+      lane_fail: "{lane}: укажите {what}", sub_fail: "{s}: заполните ник и ID или уберите слот", check_form: "Проверьте поля формы",
+      reserve_title: "РЕЗЕРВ", v_wait: "Все места заняты. Вы в листе ожидания: номер <b></b>.<br>Если место освободится, бот сразу напишет.",
+      v_seat: "Команда в сетке. Место <b></b> из <b></b>", title: "Exotic Cup — регистрация команды",
+    },
+    uz: {
+      reg: "Ro‘yxatdan o‘tish", sub: "Mobile Legends bo‘yicha Yangi yil turniri, 5\u00a0ga\u00a05 formatida",
+      info: "Arizani sardor topshiradi. Jamoa nomi, besh o‘yinchining niklari va o‘yin ID’lari kerak bo‘ladi.",
+      seats_loading: "O‘rinlar yuklanmoqda…", wait_h: "Siz kutish ro‘yxatidasiz",
+      wait_small: "O‘rin bo‘shasa, tashkilotchilar jamoani turnirga o‘tkazadi va bot darhol xabar beradi.",
+      checkin_h: "Chek-in ochiq", checkin_text: "Jamoa joyida va o‘ynashga tayyor ekanini tasdiqlang.", checkin_btn: "✅ Joydamiz",
+      swap_btn: "O‘yinchini almashtirishni so‘rash", swap_edit: "Almashtirish so‘rovini o‘zgartirish",
+      step_tg: "Telegram kanalga obuna bo‘ling", open_channel: "Kanalni ochish", check: "Tekshirish",
+      tg_warn: "Obuna topilmadi. Kanalga obuna bo‘ling va «Tekshirish»ni bosing.",
+      step_yt: "YouTube kanalga obuna bo‘ling", yt_small: "Kanalni oching, obuna bo‘ling va bu yerga qayting", open_yt: "YouTube’ni ochish",
+      subscribed: "Obuna bo‘ldim", step_sp: "Homiy kanaliga obuna bo‘ling",
+      sp_small: "Homiyning YouTube kanalini oching, obuna bo‘ling va bu yerga qayting", open_sp: "Homiy kanalini ochish",
+      start: "Ro‘yxatdan o‘tishni boshlash", or: "yoki", bracket: "Turnir jadvali", bracket_preview: "Turnir jadvali namunasi",
+      outside: "Ro‘yxatdan o‘tish uchun formani turnir botidagi «Ro‘yxatdan o‘tish» tugmasi orqali oching.",
+      back: "‹ Orqaga", bracket_sub: "Olib tashlash tizimi: g‘olib keyingi bosqichga chiqadi", champion_small: "Exotic Cup chempioni",
+      swap_title: "O‘yinchini almashtirish",
+      swap_hint: "Kimni, kimga va nima uchun almashtirish kerakligini yozing. Tashkilotchilar so‘rovni tekshirib, tarkibni o‘zlari yangilaydi, bot esa qarorni xabar qiladi.",
+      sw_who: "Kimni almashtirish", sw_who_ph: "O‘yinchi niki va liniyasi, masalan Hero1 (o‘rmon)",
+      sw_to: "Kimga", sw_to_ph: "Yangi o‘yinchining niki, o‘yin ID va serveri",
+      sw_why: "Sabab", sw_why_ph: "Masalan: akkaunt sotilgan, kirish yo‘qolgan", swap_submit: "So‘rovni yuborish",
+      team: "Jamoa", team_name: "Jamoa nomi", team_name_ph: "Masalan, Dawn Breakers",
+      captain: "Sardor", captain_ph: "Ism yoki o‘yin niki", contact: "Sardor bilan bog‘lanish", contact_ph: "@username yoki telefon",
+      main: "Asosiy tarkib", main_hint: "Nik va o‘yin ID — MLBB profilidagidek. Serverni ko‘rsatmasa ham bo‘ladi. Misol: 123456789 (1234).",
+      subs: "Zaxira o‘yinchilar", subs_hint: "Ixtiyoriy, ikkitagacha o‘yinchi.", add_sub: "Zaxira o‘yinchi qo‘shish",
+      submit: "Jamoani ro‘yxatdan o‘tkazish", victory: "G‘ALABA", done: "Tayyor",
+      lanes: [["Exp", "Tajriba liniyasi"], ["O‘rmon", "O‘rmonchi"], ["Mid", "Markaziy liniya"], ["Gold", "Oltin liniyasi"], ["Roam", "Yordamchi"]],
+      sub_n: "Zaxira {n}", sub_desc: "Istalgan o‘yinchining o‘rnini bosadi", ph_gid: "O‘yin ID", ph_server: "Server (ixtiyoriy)",
+      nick_lane: "O‘yinchi niki ({lane})", nick_sub: "Zaxira o‘yinchi niki", remove: "Olib tashlash",
+      seats_free: "Bo‘sh o‘rinlar: {n}", no_seats: "O‘rin qolmadi", seats_fail: "O‘rinlarni yuklab bo‘lmadi",
+      need_steps: "Avval shartlarni bajaring", join_reserve: "Zaxiraga yozilish", tg_check_name: "{ch} · obunani bot tekshiradi",
+      check_unavailable: "Tekshirib bo‘lmadi",
+      st_upcoming: "Sizning o‘yiningiz", st_waiting: "Raqib kutilmoqda", st_lost: "Siz uchun turnir yakunlandi", st_champion: "Siz chempionsiz!",
+      st_second: "2-o‘rin!", st_third: "3-o‘rin!", st_match: "O‘yin",
+      vs: "«{o}» ga qarshi", starts: "Boshlanishi: {t} (Toshkent)", no_time: "Vaqt hali belgilanmagan — bot uni shu yerga yuboradi.",
+      lobby: "Lobbi kodi", referee: "Hakam: {r}", lobby_later: "Lobbi kodi tashkilotchilar lobbini ochganda shu yerda va botda paydo bo‘ladi.",
+      after_match: "O‘yindan keyin natija skrinshotini botga yuboring.", waiting_p: "Keyingi raqib qo‘shni o‘yindan keyin aniqlanadi.",
+      lost_p: "«{o}» jamoasiga yutqazdingiz. O‘yin uchun rahmat!", thanks: "O‘yin uchun rahmat!", champ_p: "Exotic Cup’dagi g‘alaba bilan tabriklaymiz! 🏆",
+      second_p_vs: "Finalda «{o}» bilan o‘ynadingiz. Ikkinchi o‘rin bilan tabriklaymiz! 🥈", second_p: "Ikkinchi o‘rin bilan tabriklaymiz! 🥈",
+      third_p: "3-o‘rin uchun o‘yinda g‘alaba. Bronza bilan tabriklaymiz! 🥉",
+      checked: "Siz belgilandingiz", checked_text: "Jamoa {t} dan beri joyida. O‘yin vaqtini kuting.",
+      in_tournament: "Siz turnirdasiz", accepted: "Ariza qabul qilindi, o‘yinlarda omad!", place: "{p}-o‘rin. Ariza sanasi: {c}.", sub_short: "Zaxira {n}",
+      req_pending: "{c} dagi almashtirish so‘rovi tashkilotchilar qarorini kutmoqda:\n{note}\nYangi so‘rov avvalgisining o‘rnini egallaydi.",
+      generic_fail: "Bo‘lmadi, qayta urinib ko‘ring", checked_toast: "Jamoa belgilandi",
+      fill_three: "Uchala maydonni to‘ldiring", req_sent: "So‘rov tashkilotchilarga yuborildi",
+      in_reserve: "Siz zaxiradasiz", wait_seat: "Bo‘sh o‘rin kutilmoqda", wait_text: "«{t}» jamoasi, navbatda {n}-raqam.",
+      all_taken: "Barcha o‘rinlar band", in_wait: "Kutish ro‘yxatida: {n}", can_reserve: "Zaxiraga yozilish mumkin",
+      reserve_info: "Arizani odatdagidek to‘ldiring: jamoa zaxira navbatiga turadi. O‘rin bo‘shasa, tashkilotchilar uni turnirga o‘tkazadi.",
+      reg_closed: "Ro‘yxatdan o‘tish yopiq", bracket_ready: "Jadval tayyor — kim bilan o‘ynashingizni ko‘ring", preparing: "Tashkilotchilar jadvalni tayyorlamoqda",
+      full_info: "Barcha o‘rinlar band. O‘rin bo‘shasa, ro‘yxatdan o‘tish yana ochiladi.",
+      closed_info: "Arizalar qabuli yakunlandi. Turnir yangiliklarini botda kuzatib boring.", server_down: "Server ishlamayapti",
+      bracket_soon: "Jadval tashkilotchilar qur’a tashlagandan keyin paydo bo‘ladi.",
+      preview_sub: "{n} ta jamoa uchun namunaviy jadval: juftliklar qur’adan keyin paydo bo‘ladi", finished: "Turnir yakunlandi",
+      bye: "o‘tkazib yuborish", tbd: "kutilmoqda", you: "siz", tp: "TG", tp_title: "Texnik g‘alaba",
+      fill_field: "«{f}» maydonini to‘ldiring", what_nick: "nik (kamida 2 belgi)", what_gid: "o‘yin ID (5–12 raqam)", what_server: "serverni raqamlarda",
+      lane_fail: "{lane}: {what} kiriting", sub_fail: "{s}: nik va ID ni to‘ldiring yoki slotni olib tashlang", check_form: "Forma maydonlarini tekshiring",
+      reserve_title: "ZAXIRA", v_wait: "Barcha o‘rinlar band. Siz kutish ro‘yxatidasiz: <b></b>-raqam.<br>O‘rin bo‘shasa, bot darhol xabar beradi.",
+      v_seat: "Jamoa jadvalda. O‘rin: <b></b> / <b></b>", title: "Exotic Cup — jamoani ro‘yxatdan o‘tkazish",
+    },
+  };
+  const ROUNDS_UZ = { "Финал": "Final", "Полуфинал": "Yarim final", "1/4 финала": "Chorak final", "1/8 финала": "1/8 final",
+                      "1/16 финала": "1/16 final", "1/32 финала": "1/32 final", "Матч за 3-е место": "3-o‘rin uchun o‘yin" };
+  const MONTHS_UZ = { "января": "yanvar", "февраля": "fevral", "марта": "mart", "апреля": "aprel", "мая": "may", "июня": "iyun",
+                      "июля": "iyul", "августа": "avgust", "сентября": "sentabr", "октября": "oktabr", "ноября": "noyabr", "декабря": "dekabr" };
+  const pickLang = () => {
+    try { const saved = localStorage.getItem("ec:lang"); if (saved === "ru" || saved === "uz") return saved; } catch (_) {}
+    return /^uz/i.test(window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code || "") ? "uz" : "ru";
+  };
+  let LANG = pickLang();
+  const T = (key, vars = {}) => String(I18N[LANG][key] ?? I18N.ru[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+  const roundName = (t) => LANG !== "uz" ? t : (ROUNDS_UZ[t] || String(t).replace(/^Раунд /, "Raund "));
+  const whenText = (t) => LANG !== "uz" ? t : String(t).replace(/^(\d+) (\S+),/, (all, d, m) => MONTHS_UZ[m] ? `${d}-${MONTHS_UZ[m]},` : all);
   const LANES = [
     { code: "exp", name: "Опыт", desc: "Линия опыта" },
     { code: "jungle", name: "Лес", desc: "Лесник" },
@@ -413,6 +553,8 @@
     { code: "gold", name: "Золото", desc: "Линия золота" },
     { code: "roam", name: "Роум", desc: "Поддержка" },
   ];
+  const setLaneNames = () => LANES.forEach((l, i) => { [l.name, l.desc] = I18N[LANG].lanes[i]; });
+  setLaneNames();
   const MAX_SUBS = 2;
   const tg = window.Telegram?.WebApp;
   const initData = tg?.initData || "";
@@ -437,29 +579,39 @@
   const icon = (id) => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
 
   // --- Слоты ---
+  function slotTexts(el, lane) {
+    const nick = el.querySelector('[data-f="nick"]'), gid = el.querySelector('[data-f="game_id"]'), srv = el.querySelector('[data-f="server"]');
+    nick.placeholder = lane ? T("nick_lane", { lane: lane.name.toLowerCase() }) : T("nick_sub");
+    nick.setAttribute("aria-label", nick.placeholder);
+    gid.placeholder = T("ph_gid"); gid.setAttribute("aria-label", T("ph_gid"));
+    srv.placeholder = T("ph_server"); srv.setAttribute("aria-label", T("ph_server"));
+    const rm = el.querySelector(".remove"); if (rm) rm.textContent = T("remove");
+    if (lane) { el.querySelector("b").textContent = lane.name; el.querySelector("small").textContent = lane.desc; }
+    else el.querySelector("small").textContent = T("sub_desc");
+  }
   function slotEl(kind, idx, lane) {
     const el = document.createElement("div");
     el.className = "slot" + (kind === "sub" ? " sub" : "");
     el.dataset.kind = kind;
-    const title = lane ? lane.name : `Запасной ${idx + 1}`;
-    const desc = lane ? lane.desc : "Подменит любого игрока";
+    const title = lane ? lane.name : T("sub_n", { n: idx + 1 });
+    const desc = lane ? lane.desc : T("sub_desc");
     el.innerHTML = `
       <div class="mini">${icon(lane ? lane.code : "sub")}</div>
       <div class="slot-head"><div><b></b><small></small></div></div>
       <div class="inputs">
         <input data-f="nick" maxlength="24" autocomplete="off" aria-label="Ник">
-        <input data-f="game_id" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="Игровой ID" aria-label="Игровой ID">
-        <input data-f="server" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Сервер (необяз.)" aria-label="Сервер, необязательно">
+        <input data-f="game_id" inputmode="numeric" maxlength="12" autocomplete="off">
+        <input data-f="server" inputmode="numeric" maxlength="6" autocomplete="off">
       </div>`;
     el.querySelector("b").textContent = title;
     el.querySelector("small").textContent = desc;
-    el.querySelector('[data-f="nick"]').placeholder = lane ? `Ник игрока (${lane.name.toLowerCase()})` : "Ник запасного";
     if (lane) el.id = "slot-" + lane.code;
+    slotTexts(el, lane);
     el.querySelectorAll('[inputmode="numeric"]').forEach((i) =>
       i.addEventListener("input", () => { i.value = i.value.replace(/\D/g, ""); }));
     if (kind === "sub") {
       const rm = document.createElement("button");
-      rm.type = "button"; rm.className = "remove"; rm.textContent = "Убрать";
+      rm.type = "button"; rm.className = "remove"; rm.textContent = T("remove");
       rm.addEventListener("click", () => { el.remove(); renumberSubs(); haptic("light"); });
       el.querySelector(".slot-head").appendChild(rm);
     }
@@ -484,7 +636,7 @@
   });
 
   function renumberSubs() {
-    [...subSlots.children].forEach((s, i) => (s.querySelector("b").textContent = `Запасной ${i + 1}`));
+    [...subSlots.children].forEach((s, i) => (s.querySelector("b").textContent = T("sub_n", { n: i + 1 })));
     $("addSub").classList.toggle("hidden", subSlots.children.length >= MAX_SUBS);
   }
   $("addSub").addEventListener("click", () => {
@@ -521,7 +673,7 @@
   function renderSeats(taken, max) {
     $("seatsText").textContent = `${taken} / ${max}`;
     const left = Math.max(max - taken, 0);
-    $("seatsHint").textContent = left ? `Свободно мест: ${left}` : "Мест нет";
+    $("seatsHint").textContent = left ? T("seats_free", { n: left }) : T("no_seats");
     const box = $("seatsBar"); box.innerHTML = "";
     if (max <= 40) {
       box.className = "pips"; box.style.gridTemplateColumns = `repeat(${max}, 1fr)`;
@@ -561,8 +713,8 @@
     const ready = (!need.tg || done.tg) && (!need.yt || done.yt) && (!need.sp || done.sp);
     if (state.open || state.waitlist) {
       $("startBtn").disabled = !ready;
-      $("startBtn").querySelector("span").textContent = !ready ? "Сначала выполните условия"
-        : state.waitlist ? "Записаться в резерв" : "Начать регистрацию";
+      $("startBtn").querySelector("span").textContent = !ready ? T("need_steps")
+        : state.waitlist ? T("join_reserve") : T("start");
     }
   }
   function renderSteps(req) {
@@ -573,7 +725,7 @@
       $(id).classList.toggle("hidden", !need[k]);
       if (need[k]) $(id).querySelector(".num").textContent = String(++n);
     }
-    $("tgName").textContent = req?.telegram ? `${req.telegram} · подписку проверит бот` : "";
+    $("tgName").textContent = req?.telegram ? T("tg_check_name", { ch: req.telegram }) : "";
     $("tgOpen").onclick = () => openUrl(req?.telegram_url);
     $("ytOpen").onclick = () => { openUrl(req?.youtube); $("ytDone").disabled = false; };
     $("spOpen").onclick = () => { openUrl(req?.youtube_sponsor); $("spDone").disabled = false; };
@@ -592,7 +744,7 @@
       const r = await fetch("/api/check-sub", { method: "POST", headers: { "Content-Type": "application/json" },
                                                 body: JSON.stringify({ init_data: initData }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.detail || "Проверка недоступна");
+      if (!r.ok) throw new Error(j.detail || T("check_unavailable"));
       done.tg = !!j.ok;
       $("tgWarn").classList.toggle("hidden", done.tg);
       haptic(done.tg ? "success" : "error");
@@ -609,39 +761,36 @@
   $("bracketBtn").addEventListener("click", () => show("viewBracket"));
 
   const fmtP = (p) => `${p.nick} · ${p.game_id}${p.server ? ` (${p.server})` : ""}`;
-  const STATUS = {
-    upcoming: "Ваш матч", waiting: "Ждём соперника", lost: "Турнир для вас завершён", champion: "Вы чемпионы!",
-    second: "2-е место!", third: "3-е место!",
-  };
+  const STATUS = (s) => ["upcoming", "waiting", "lost", "champion", "second", "third"].includes(s) ? T("st_" + s) : T("st_match");
   function renderMatch(m) {
     const card = $("matchCard"); card.replaceChildren(); card.classList.toggle("hidden", !m);
     if (!m) return;
     const add = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; e.textContent = text; card.appendChild(e); return e; };
-    add("h4", null, `${STATUS[m.status] || "Матч"} · #${m.no}, ${m.round}`);
+    add("h4", null, `${STATUS(m.status)} · #${m.no}, ${roundName(m.round)}`);
     if (m.status === "upcoming") {
-      add("p", "vs", `против «${m.opponent}»`);
-      add("p", null, m.starts ? `Начало: ${m.starts} (Ташкент)` : "Время пока не назначено — бот пришлёт его сюда.");
-      if (m.lobby) { add("small", null, "Код лобби"); add("p", "lobby", m.lobby); if (m.referee) add("small", null, `Судья: ${m.referee}`); }
-      else add("small", null, "Код лобби появится здесь и в боте, когда организаторы откроют лобби.");
-      add("small", null, "После матча отправьте боту скриншот результата.");
+      add("p", "vs", T("vs", { o: m.opponent }));
+      add("p", null, m.starts ? T("starts", { t: whenText(m.starts) }) : T("no_time"));
+      if (m.lobby) { add("small", null, T("lobby")); add("p", "lobby", m.lobby); if (m.referee) add("small", null, T("referee", { r: m.referee })); }
+      else add("small", null, T("lobby_later"));
+      add("small", null, T("after_match"));
     } else if (m.status === "waiting") {
-      add("p", null, "Следующий соперник определится после соседнего матча.");
+      add("p", null, T("waiting_p"));
     } else if (m.status === "lost") {
-      add("p", null, m.opponent ? `Поражение от «${m.opponent}». Спасибо за игру!` : "Спасибо за игру!");
+      add("p", null, m.opponent ? T("lost_p", { o: m.opponent }) : T("thanks"));
     } else if (m.status === "champion") {
-      add("p", null, "Поздравляем с победой в Exotic Cup! 🏆");
+      add("p", null, T("champ_p"));
     } else if (m.status === "second") {
-      add("p", null, m.opponent ? `Финал против «${m.opponent}». Поздравляем со вторым местом! 🥈` : "Поздравляем со вторым местом! 🥈");
+      add("p", null, m.opponent ? T("second_p_vs", { o: m.opponent }) : T("second_p"));
     } else if (m.status === "third") {
-      add("p", null, "Победа в матче за 3-е место. Поздравляем с бронзой! 🥉");
+      add("p", null, T("third_p"));
     }
   }
   function renderCheckin(c) {
     const card = $("checkinCard"); card.classList.toggle("hidden", !c?.open && !c?.done);
     if (!c) return;
     card.classList.toggle("ok", !!c.done);
-    card.querySelector("h4").textContent = c.done ? "Вы отметились" : "Чек-ин открыт";
-    $("checkinText").textContent = c.done ? `Команда на месте с ${c.done}. Ждите время матча.` : "Подтвердите, что команда на месте и готова играть.";
+    card.querySelector("h4").textContent = c.done ? T("checked") : T("checkin_h");
+    $("checkinText").textContent = c.done ? T("checked_text", { t: c.done }) : T("checkin_text");
     $("checkinBtn").classList.toggle("hidden", !!c.done || !c.open);
   }
   function showMine(t) {
@@ -649,15 +798,15 @@
     $("homeInfo").classList.add("hidden");
     $("startBtn").classList.add("hidden");
     document.querySelector(".or").classList.add("hidden");
-    $("homeTitle").textContent = "Вы в турнире";
-    $("homeSub").textContent = "Заявка принята, удачи в матчах!";
+    $("homeTitle").textContent = T("in_tournament");
+    $("homeSub").textContent = T("accepted");
     $("mineName").textContent = t.team_name;
-    $("minePlace").textContent = `Место ${t.place}. Заявка от ${t.created}.`;
+    $("minePlace").textContent = T("place", { p: t.place, c: t.created });
     renderCheckin(t.checkin);
     renderMatch(t.match);
     const ul = $("mineList"); ul.innerHTML = "";
     const rows = [...(t.players?.main || []).map((p, i) => [LANES[i]?.name || "", p]),
-                  ...(t.players?.subs || []).map((p, i) => [`Запас ${i + 1}`, p])];
+                  ...(t.players?.subs || []).map((p, i) => [T("sub_short", { n: i + 1 }), p])];
     rows.forEach(([label, p]) => {
       const li = document.createElement("li");
       const s = document.createElement("span"); s.textContent = label;
@@ -665,19 +814,19 @@
       li.append(s, b); ul.appendChild(li);
     });
     $("swapPending").classList.toggle("hidden", !t.request);
-    $("swapPending").textContent = t.request ? `Запрос замены от ${t.request.created} ждёт решения организаторов:\n${t.request.note}\nНовый запрос заменит прежний.` : "";
-    $("swapBtn").textContent = t.request ? "Изменить запрос замены" : "Запросить замену игрока";
+    $("swapPending").textContent = t.request ? T("req_pending", { c: t.request.created, note: t.request.note }) : "";
+    $("swapBtn").textContent = t.request ? T("swap_edit") : T("swap_btn");
   }
 
   async function postJson(url, body) {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Не получилось, попробуйте ещё раз");
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : T("generic_fail"));
     return j;
   }
   $("checkinBtn").addEventListener("click", async () => {
     const b = $("checkinBtn"); b.disabled = true;
-    try { await postJson("/api/checkin", { init_data: initData }); haptic("success"); toast("Команда отмечена", true); await loadStatus(); }
+    try { await postJson("/api/checkin", { init_data: initData }); haptic("success"); toast(T("checked_toast"), true); await loadStatus(); }
     catch (e) { toast(e.message); } finally { b.disabled = false; }
   });
 
@@ -695,12 +844,12 @@
     Object.values(fields).forEach((el) => el.removeAttribute("aria-invalid"));
     if (empty.length) {
       empty.forEach(([, el]) => el.setAttribute("aria-invalid", "true"));
-      empty[0][1].focus(); toast("Заполните все три поля"); return;
+      empty[0][1].focus(); toast(T("fill_three")); return;
     }
     const btnEl = $("swapSubmit"); btnEl.disabled = true; btnEl.classList.add("loading");
     try {
       await postJson("/api/roster-request", { init_data: initData, who: fields.who.value.trim(), to: fields.to.value.trim(), reason: fields.reason.value.trim() });
-      haptic("success"); toast("Запрос отправлен организаторам", true);
+      haptic("success"); toast(T("req_sent"), true);
       await loadStatus(); show("viewHome");
     } catch (err) { toast(err.message); }
     finally { btnEl.disabled = false; btnEl.classList.remove("loading"); }
@@ -711,30 +860,28 @@
     if (!j.my_team && !j.my_waitlist && (j.open || j.waitlist)) renderSteps(j.requirements);
     const locked = j.bracket_state === "locked";
     $("bracketBtn").disabled = false;
-    $("bracketBtnText").textContent = locked ? "Сетка турнира" : "Примерная сетка турнира";
+    $("bracketBtnText").textContent = locked ? T("bracket") : T("bracket_preview");
     if (j.my_team) return showMine(j.my_team);
     if (j.my_waitlist) {
       $("waitCard").classList.remove("hidden");
-      $("waitText").textContent = `Команда «${j.my_waitlist.team_name}», номер ${j.my_waitlist.pos} в очереди.`;
-      $("homeTitle").textContent = "Вы в резерве";
-      $("homeSub").textContent = "Ждём свободное место";
+      $("waitText").textContent = T("wait_text", { t: j.my_waitlist.team_name, n: j.my_waitlist.pos });
+      $("homeTitle").textContent = T("in_reserve");
+      $("homeSub").textContent = T("wait_seat");
       ["homeInfo", "startBtn"].forEach((id) => $(id).classList.add("hidden"));
       document.querySelector(".or").classList.add("hidden");
       return;
     }
     if (j.waitlist) {
-      $("homeTitle").textContent = "Все места заняты";
-      $("homeSub").textContent = j.waiting ? `В листе ожидания: ${j.waiting}` : "Можно записаться в резерв";
-      $("homeInfoText").textContent = "Заполните заявку как обычно: команда встанет в очередь резерва. Если место освободится, организаторы переведут её в турнир.";
-      $("submit").querySelector(".btn-text").textContent = "Записаться в резерв";
+      $("homeTitle").textContent = T("all_taken");
+      $("homeSub").textContent = j.waiting ? T("in_wait", { n: j.waiting }) : T("can_reserve");
+      $("homeInfoText").textContent = T("reserve_info");
+      $("submit").querySelector(".btn-text").textContent = T("join_reserve");
       return;
     }
     if (!j.open) {
-      $("homeTitle").textContent = "Регистрация закрыта";
-      $("homeSub").textContent = locked ? "Сетка готова — смотрите, с кем играете" : "Организаторы готовят сетку";
-      $("homeInfoText").textContent = j.taken >= j.max_teams && j.registration_open
-        ? "Все места заняты. Если место освободится, регистрация откроется снова."
-        : "Приём заявок завершён. Следите за новостями турнира в боте.";
+      $("homeTitle").textContent = T("reg_closed");
+      $("homeSub").textContent = locked ? T("bracket_ready") : T("preparing");
+      $("homeInfoText").textContent = j.taken >= j.max_teams && j.registration_open ? T("full_info") : T("closed_info");
       $("startBtn").disabled = true;
       $("submit").disabled = true;
     }
@@ -745,11 +892,12 @@
       const r = await fetch("/api/status", { method: "POST", headers: { "Content-Type": "application/json" },
                                              body: JSON.stringify({ init_data: initData }) });
       const j = await r.json();
-      if (!r.ok) throw new Error(j.detail || "Сервер недоступен");
+      if (!r.ok) throw new Error(j.detail || T("server_down"));
+      if (j.my_team?.lang && !langChosen()) applyLang(j.my_team.lang, false);
       renderSeats(j.taken, j.max_teams);
       renderHome(j);
     } catch (e) {
-      $("seatsHint").textContent = "Не удалось загрузить места";
+      $("seatsHint").textContent = T("seats_fail");
     }
   }
 
@@ -760,35 +908,34 @@
     try {
       const r = await fetch("/api/bracket");
       const b = await r.json();
-      if (!r.ok) throw new Error(b.detail || "Сервер недоступен");
+      if (!r.ok) throw new Error(b.detail || T("server_down"));
       if (req !== bracketReq) return;  // пришёл ответ на устаревший запрос
       box.replaceChildren();
       if (!b.rounds.length) {
         const p = document.createElement("p"); p.className = "empty-bracket";
-        p.textContent = "Сетка появится, когда организаторы проведут жеребьёвку.";
+        p.textContent = T("bracket_soon");
         box.appendChild(p); return;
       }
       $("champion").classList.toggle("hidden", !b.champion);
       $("championName").textContent = b.champion || "";
       const pd = b.podium || {};
       $("podium").textContent = [pd.second && `🥈 ${pd.second}`, pd.third && `🥉 ${pd.third}`].filter(Boolean).join("   ");
-      $("bracketSub").textContent = b.preview ? `Примерная сетка на ${b.teams} команд: пары появятся после жеребьёвки`
-        : b.champion ? "Турнир завершён" : "Матчи на вылет: победитель проходит дальше";
+      $("bracketSub").textContent = b.preview ? T("preview_sub", { n: b.teams }) : b.champion ? T("finished") : T("bracket_sub");
       const mine = state.my_team?.team_name;
       for (const rd of b.rounds) {
         const col = document.createElement("div"); col.className = "round";
-        const h = document.createElement("h3"); h.textContent = rd.title;
+        const h = document.createElement("h3"); h.textContent = roundName(rd.title);
         const cells = document.createElement("div"); cells.className = "cells";
         for (const m of rd.matches) {
           const card = document.createElement("div"); card.className = "match";
           for (const key of ["a", "b"]) {
             const t = m[key]; const row = document.createElement("div"); row.className = "side";
             const name = document.createElement("span");
-            if (!t) { row.classList.add("tbd"); name.textContent = m.bye ? "пропуск" : "ожидается"; }
+            if (!t) { row.classList.add("tbd"); name.textContent = m.bye ? T("bye") : T("tbd"); }
             else {
               name.textContent = t.name;
               if (m.winner) row.classList.add(m.winner === key ? "win" : "lose");
-              if (t.name === mine) { row.classList.add("me"); const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = "вы"; row.append(name, tag); card.appendChild(row); continue; }
+              if (t.name === mine) { row.classList.add("me"); const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = T("you"); row.append(name, tag); card.appendChild(row); continue; }
             }
             row.appendChild(name); card.appendChild(row);
           }
@@ -799,9 +946,9 @@
           }
           if (m.technical && m.winner) {
             const w = card.querySelector(".side.win"); const tp = document.createElement("span");
-            tp.className = "tp"; tp.textContent = "ТП"; tp.title = "Техническая победа"; w?.appendChild(tp);
+            tp.className = "tp"; tp.textContent = T("tp"); tp.title = T("tp_title"); w?.appendChild(tp);
           }
-          if (m.starts && !m.winner) { const t = document.createElement("div"); t.className = "when"; t.textContent = "🕒 " + m.starts; card.appendChild(t); }
+          if (m.starts && !m.winner) { const t = document.createElement("div"); t.className = "when"; t.textContent = "🕒 " + whenText(m.starts); card.appendChild(t); }
           cells.appendChild(card);
         }
         col.append(h, cells); box.appendChild(col);
@@ -819,22 +966,22 @@
     e.preventDefault();
     for (const id of ["team_name", "captain", "contact"]) {
       const el = $(id);
-      if (el.value.trim().length < (id === "contact" ? 3 : 2)) return fail(`Заполните поле «${el.labels[0].textContent}»`, el);
+      if (el.value.trim().length < (id === "contact" ? 3 : 2)) return fail(T("fill_field", { f: el.labels[0].textContent }), el);
     }
     const main = [], subs = [];
     for (const lane of LANES) {
       const s = $("slot-" + lane.code), p = readPlayer(s);
       if (!isFilled(p)) {
         const bad = p.nick.length < 2 ? "nick" : !/^\d{5,12}$/.test(p.game_id) ? "game_id" : "server";
-        const what = { nick: "ник (от 2 символов)", game_id: "игровой ID (5–12 цифр)", server: "сервер цифрами" }[bad];
-        return fail(`${lane.name}: укажите ${what}`, s.querySelector(`[data-f="${bad}"]`));
+        const what = T({ nick: "what_nick", game_id: "what_gid", server: "what_server" }[bad]);
+        return fail(T("lane_fail", { lane: lane.name, what }), s.querySelector(`[data-f="${bad}"]`));
       }
       main.push(p);
     }
     for (const s of subSlots.children) {
       const p = readPlayer(s);
       if (!p.nick && !p.game_id && !p.server) continue;
-      if (!isFilled(p)) return fail(`${s.querySelector("b").textContent}: заполните ник и ID или уберите слот`, s.querySelector("input"));
+      if (!isFilled(p)) return fail(T("sub_fail", { s: s.querySelector("b").textContent }), s.querySelector("input"));
       subs.push(p);
     }
 
@@ -845,19 +992,19 @@
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ init_data: initData, team_name: $("team_name").value.trim(),
                                captain: $("captain").value.trim(), contact: $("contact").value.trim(),
-                               players: { main, subs } }),
+                               players: { main, subs }, lang: LANG }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : "Проверьте поля формы");
+      if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : T("check_form"));
       haptic("success");
       $("vTeam").textContent = $("team_name").value.trim();
       if (j.waitlist) {
-        $("vTitle").textContent = "РЕЗЕРВ";
-        $("vSeat").innerHTML = `Все места заняты. Вы в листе ожидания: номер <b></b>.<br>Если место освободится, бот сразу напишет.`;
+        $("vTitle").textContent = T("reserve_title");
+        $("vSeat").innerHTML = T("v_wait");  // строка из словаря выше, без пользовательских данных
         $("vSeat").querySelector("b").textContent = j.waitlist;
       } else {
         renderSeats(j.total, j.max_teams);
-        $("vSeat").innerHTML = `Команда в сетке. Место <b></b> из <b></b>`;
+        $("vSeat").innerHTML = T("v_seat");  // строка из словаря выше, без пользовательских данных
         const bs = $("vSeat").querySelectorAll("b"); bs[0].textContent = j.place; bs[1].textContent = j.max_teams;
       }
       $("victory").classList.add("show");
@@ -872,6 +1019,54 @@
 
   $("vClose").addEventListener("click", () => { if (tg) tg.close(); else location.reload(); });
 
+  // ---------- переключатель языка ----------
+  const STATIC = [
+    ["#homeTitle", "reg"], ["#homeSub", "sub"], ["#homeInfoText", "info"], ["#seatsHint", "seats_loading"],
+    ["#waitCard h4", "wait_h"], ["#waitCard small", "wait_small"], ["#checkinCard h4", "checkin_h"], ["#checkinText", "checkin_text"],
+    ["#checkinBtn", "checkin_btn"], ["#swapBtn", "swap_btn"], ["#stepTg b", "step_tg"], ["#tgOpen", "open_channel"], ["#tgCheck", "check"],
+    ["#tgWarn", "tg_warn"], ["#stepYt b", "step_yt"], ["#stepYt small", "yt_small"], ["#ytOpen", "open_yt"], ["#ytDone", "subscribed"],
+    ["#stepSp b", "step_sp"], ["#stepSp small", "sp_small"], ["#spOpen", "open_sp"], ["#spDone", "subscribed"],
+    ["#startBtn span", "start"], [".or span", "or"], ["#bracketBtnText", "bracket"], ["#outsideTg", "outside"],
+    ["#viewBracket .panel-title", "bracket"], ["#bracketSub", "bracket_sub"], ["#champion small", "champion_small"],
+    ["#viewSwap h2", "swap_title"], ["#viewSwap .hint", "swap_hint"], ['label[for="swWho"]', "sw_who"], ['label[for="swTo"]', "sw_to"],
+    ['label[for="swWhy"]', "sw_why"], ["#swapSubmit .btn-text", "swap_submit"], ["#form > section:nth-of-type(1) h2", "team"],
+    ['label[for="team_name"]', "team_name"], ['label[for="captain"]', "captain"], ['label[for="contact"]', "contact"],
+    ["#mainSlots", null], ["#form > section:nth-of-type(2) h2", "main"], ["#form > section:nth-of-type(2) .hint", "main_hint"],
+    ["#form > section:nth-of-type(3) h2", "subs"], ["#form > section:nth-of-type(3) .hint", "subs_hint"], ["#addSub", "add_sub"],
+    ["#submit .btn-text", "submit"], ["#vTitle", "victory"], ["#vClose", "done"],
+  ];
+  const PLACEHOLDERS = [["#swWho", "sw_who_ph"], ["#swTo", "sw_to_ph"], ["#swWhy", "sw_why_ph"], ["#team_name", "team_name_ph"],
+                        ["#captain", "captain_ph"], ["#contact", "contact_ph"]];
+  const langChosen = () => { try { return !!localStorage.getItem("ec:lang"); } catch (_) { return false; } };
+  function applyStatic() {
+    document.documentElement.lang = LANG; document.title = T("title");
+    for (const [sel, key] of STATIC) { if (!key) continue; document.querySelectorAll(sel).forEach((e) => { e.textContent = T(key); }); }
+    for (const [sel, key] of PLACEHOLDERS) { const e = document.querySelector(sel); if (e) e.placeholder = T(key); }
+    document.querySelectorAll("[data-back]").forEach((b) => { b.textContent = T("back"); });
+    document.querySelectorAll(".lang-switch [data-lang]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === LANG)));
+    setLaneNames();
+    LANES.forEach((lane) => {
+      const s = $("slot-" + lane.code); if (s) slotTexts(s, lane);
+      const pick = draft.querySelector(`[data-lane="${lane.code}"]`); if (pick) pick.lastChild.textContent = lane.name;
+    });
+    [...subSlots.children].forEach((s) => slotTexts(s, null));
+    renumberSubs();
+  }
+  function applyLang(lang, save = true) {
+    if (lang !== "ru" && lang !== "uz") return;
+    LANG = lang;
+    if (save) { try { localStorage.setItem("ec:lang", lang); } catch (_) {} }
+    applyStatic();
+    if (state && (state.taken !== undefined)) { renderSeats(state.taken, state.max_teams); renderHome(state); }
+    if (!$("viewBracket").classList.contains("hidden")) loadBracket();
+  }
+  document.querySelectorAll(".lang-switch [data-lang]").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.lang === LANG) return;
+    applyLang(b.dataset.lang);
+    haptic("light");
+    if (state?.my_team && initData) postJson("/api/lang", { init_data: initData, lang: LANG }).catch(() => {});
+  }));
+  applyStatic();
   loadStatus();
 })();
 </script>

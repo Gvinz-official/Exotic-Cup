@@ -5,6 +5,7 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from dotenv import load_dotenv
 
@@ -26,6 +27,7 @@ import overlay  # noqa: E402
 from notifier import Notifier  # noqa: E402
 from roster import clashes, clean_text, validate_roster  # noqa: E402
 import captain  # noqa: E402
+from i18n import t as tr  # noqa: E402
 import backup  # noqa: E402
 import time as _time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
@@ -109,10 +111,11 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(BodyLimit, limit=64 * 1024)
+app.add_middleware(BodyLimit, limit=64 * 1024, big={"/api/bracket/image": 1_500_000})
 status_cache = TTLCache(10)
 bracket_cache = TTLCache(15)
 settings_cache = TTLCache(30)
+texts_cache = TTLCache(30)
 
 
 def clear_public_caches() -> None:
@@ -120,6 +123,7 @@ def clear_public_caches() -> None:
     status_cache.clear()
     bracket_cache.clear()
     settings_cache.clear()
+    texts_cache.clear()
     overlay_cache.clear()
     overlay_matches_cache.clear()
     notifier.poke()
@@ -183,6 +187,12 @@ class Registration(BaseModel):
     captain: str = Field(min_length=2, max_length=60)
     contact: str = Field(min_length=3, max_length=60)
     players: dict
+    lang: Literal["ru", "uz"] = "ru"
+
+
+class LangIn(BaseModel):
+    init_data: str
+    lang: Literal["ru", "uz"]
 
 
 def public_team(t: dict) -> dict:
@@ -198,6 +208,7 @@ def health():
 def captain_view(team: dict, bracket_state: str) -> dict:
     """Своя команда для Mini App: состав, текущий матч, чек-ин и запрос замены."""
     view = public_team(team)
+    view["lang"] = team.get("lang") or "ru"
     view["match"] = (captain.my_match(db.bracket_rows(), team["id"], datetime.now(timezone.utc))
                      if bracket_state == "locked" else None)
     view["checkin"] = {"open": settings_cache.get(db.get_settings)["checkin_open"] == "1",
@@ -245,6 +256,13 @@ def _captain_tg(init_data: str) -> int:
         raise HTTPException(403, str(exc))
 
 
+@app.post("/api/lang")
+def api_lang(data: LangIn):
+    """Капитан переключил язык в Mini App: бот будет писать ему на этом языке."""
+    db.team_set_lang(_captain_tg(data.init_data), data.lang)
+    return {"ok": True}
+
+
 @app.post("/api/checkin")
 def api_checkin(data: StatusIn):
     tg_id = _captain_tg(data.init_data)
@@ -269,45 +287,55 @@ def api_roster_request(data: RosterRequestIn, bg: BackgroundTasks):
 photo_limiter = captain.PhotoLimiter()
 
 
-def bot_checkin(tg_id: int) -> str:
+def bot_checkin(tg_id: int, lang: str = "ru") -> str:
     try:
         name = db.team_checkin(tg_id)
     except db.DbError as exc:
-        if exc.status == 404:
-            return "Отмечаться может только капитан зарегистрированной команды."
-        return "Чек-ин сейчас закрыт. Бот пришлёт сообщение, когда организаторы его откроют."
-    return f"✅ Команда «{name}» отмечена. Ждите время матча и код лобби — бот пришлёт их сюда."
+        return tr(lang, "checkin_no_team" if exc.status == 404 else "checkin_closed")
+    return tr(lang, "checkin_ok", team=name)
 
 
-def bot_photo(tg_id: int, file_id: str, username: str | None) -> str:
+def bot_photo(tg_id: int, file_id: str, username: str | None, lang: str = "ru") -> str:
     team = db.team_by_tg(tg_id)
     if not team:
-        return "Скрины результатов принимаются только от капитанов зарегистрированных команд."
+        return tr(lang, "photo_no_team")
     if not ADMIN_CHAT_IDS:
-        return "Организаторы пока не настроили приём скринов. Отправьте скрин им напрямую."
+        return tr(lang, "photo_no_admin")
     if not photo_limiter.allow(tg_id, _time.monotonic()):
-        return "Слишком много скринов подряд. Подождите несколько минут."
+        return tr(lang, "photo_too_many")
     match = captain.my_match(db.bracket_rows(), team["id"], datetime.now(timezone.utc)) \
         if db.info()["bracket_state"] == "locked" else None
     caption = captain.screenshot_caption(team["team_name"], username, match)
     sent = sum(notify.send_photo(BOT_TOKEN, chat, file_id, caption) for chat in ADMIN_CHAT_IDS)
-    if not sent:
-        return "Не получилось переслать скрин. Отправьте его организаторам напрямую."
-    return "📷 Скрин отправлен организаторам. Результат появится в сетке после проверки."
+    return tr(lang, "photo_ok" if sent else "photo_failed")
 
 
-def _safe(fn, fallback: str):
+def bot_lang(user: dict) -> str | None:
+    """Язык, выбранный капитаном в приложении; для остальных — None (решит язык Telegram)."""
+    team = db.team_by_tg(int(user["id"])) if user.get("id") else None
+    return team.get("lang") if team else None
+
+
+def bot_rules(lang: str) -> str | None:
+    texts = texts_cache.get(db.get_texts)
+    return texts.get(f"rules_{lang}") or None
+
+
+def _safe(fn, fallback):
+    """fallback: строка, None или f(*args) — что ответить, если база недоступна."""
     def run(*args):
         try:
             return fn(*args)
         except Exception:
             log.exception("Ошибка в обработчике бота")
-            return fallback
+            return fallback(*args) if callable(fallback) else fallback
     return run
 
 
-BOT_ACTIONS = {"checkin": _safe(bot_checkin, "Не получилось отметиться, попробуйте ещё раз через минуту."),
-               "photo": _safe(bot_photo, "Не получилось принять скрин, попробуйте ещё раз через минуту.")}
+BOT_ACTIONS = {"checkin": _safe(bot_checkin, lambda tg, lang="ru": tr(lang, "retry_later")),
+               "photo": _safe(bot_photo, lambda *a: tr(a[3] if len(a) > 3 else "ru", "retry_later")),
+               "lang": _safe(bot_lang, None),
+               "rules": _safe(bot_rules, None)}
 
 
 @app.post("/api/check-sub")
@@ -389,12 +417,12 @@ def api_register(data: Registration, bg: BackgroundTasks):
         if exc.code != "EC001":
             raise
         pos = db.waitlist_join(team_name, captain, contact, players, tg_id, user.get("username"))
+        db.team_set_lang(tg_id, data.lang)
         clear_public_caches()
-        bg.add_task(notify.send_text, BOT_TOKEN, tg_id,
-                    f"🕒 Все места заняты, команда «{team_name}» в листе ожидания: номер {pos}.\n"
-                    "Если место освободится, организаторы переведут вас в турнир, и я сразу напишу.")
+        bg.add_task(notify.send_text, BOT_TOKEN, tg_id, tr(data.lang, "waitlist_joined", team=team_name, pos=pos))
         bg.add_task(notify_admin, f"🕒 Лист ожидания #{pos}: {team_name} (капитан {captain}, {contact})")
         return {"ok": True, "waitlist": pos}
+    db.team_set_lang(tg_id, data.lang)
     clear_public_caches()
     teams_all = db.list_teams()
     mine = next((t["id"] for t in teams_all if t["tg_id"] == tg_id), None)
@@ -403,10 +431,7 @@ def api_register(data: Registration, bg: BackgroundTasks):
         bg.add_task(notify_admin, f"⚠️ В заявке «{team_name}» игроки уже есть в других командах:\n" + "\n".join(dupes))
     bg.add_task(mirror_new_team, tg_id)
     bg.add_task(notify.send_text, BOT_TOKEN, tg_id,
-                f"✅ Команда «{team_name}» зарегистрирована на Exotic Cup!\n"
-                f"Место: {res['place']} из {res['max_teams']}.\n\n"
-                "Когда организаторы назначат время вашего матча, я пришлю сообщение. "
-                "За час до игры напомню, а перед матчем пришлю код лобби.")
+                tr(data.lang, "registered", team=team_name, place=res["place"], total=res["max_teams"]))
     bg.add_task(notify_admin, f"🛡 Новая команда #{res['place']}/{res['max_teams']}: "
                               f"{team_name} (капитан {captain}, {contact})")
     return {"ok": True, "place": res["place"], "total": res["total"], "max_teams": res["max_teams"]}
@@ -422,7 +447,8 @@ if ADMIN_PATH:
                                            lambda ch, text: notify.post_message(BOT_TOKEN, ch, text),
                                            lambda chat, mid: notify.delete_message(BOT_TOKEN, chat, mid),
                                            lambda ch: notify.bot_post_problem(BOT_TOKEN, ch),
-                                           lambda ch: notify.member_count(BOT_TOKEN, ch)))
+                                           lambda ch: notify.member_count(BOT_TOKEN, ch),
+                                           lambda ch, png, caption: notify.upload_photo(BOT_TOKEN, ch, png, caption)))
 
 
 @app.post("/tg/webhook")

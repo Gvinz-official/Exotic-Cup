@@ -96,16 +96,19 @@ class TTLCache:
 class BodyLimit:
     """ASGI-middleware: тело запроса больше limit байт → 413, не читая его в память целиком."""
 
-    def __init__(self, app, limit: int):
-        self.app, self.limit = app, limit
+    def __init__(self, app, limit: int, big: dict[str, int] | None = None):
+        """big: окончание пути → свой лимит (картинка сетки больше обычной формы)."""
+        self.app, self.limit, self.big = app, limit, big or {}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        limit = next((n for end, n in self.big.items() if path.endswith(end)), self.limit)
         for key, value in scope.get("headers", []):
             if key == b"content-length":
                 try:
-                    if int(value) > self.limit:
+                    if int(value) > limit:
                         return await self._reject(send)
                 except ValueError:
                     return await self._reject(send)
@@ -115,7 +118,7 @@ class BodyLimit:
             nonlocal seen
             message = await receive()
             seen += len(message.get("body", b""))
-            if seen > self.limit:
+            if seen > limit:
                 raise _TooLarge()
             return message
 

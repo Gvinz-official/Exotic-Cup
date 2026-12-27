@@ -35,3 +35,23 @@ def channel_summary(history: list[dict], members_now: int | None, today) -> dict
             "day": members_now - yesterday if members_now is not None and yesterday is not None else None,
             "week": members_now - week_ago if members_now is not None and week_ago is not None else None,
             "history": [{"day": h["day"].strftime("%d.%m"), "members": h["members"]} for h in history]}
+
+
+DEFAULT_PRIZES = ("5 000 💎", "3 000 💎", "2 000 💎")
+
+
+def podium_post(podium: dict, prizes: list[str], champion_nicks: list[str]) -> str:
+    """Итоговый пост турнира: тройка призёров с призами и состав чемпиона."""
+    if not podium.get("first"):
+        raise ValueError("Чемпион ещё не определён")
+    places = [("🥇", 1, podium.get("first")), ("🥈", 2, podium.get("second")), ("🥉", 3, podium.get("third"))]
+    lines = ["🏆 EXOTIC CUP — ИТОГИ ТУРНИРА", "Турнир завершён! Вот наши призёры:", ""]
+    for (medal, place, team), prize, default in zip(places, prizes, DEFAULT_PRIZES):
+        if team:
+            lines.append(f"{medal} {place} место — {team} · {(prize or '').strip() or default}")
+    if champion_nicks:
+        lines += ["", "Состав чемпиона: " + ", ".join(champion_nicks)]
+    lines += ["", f"Поздравляем {podium['first']} с победой в EXOTIC CUP! 👑",
+              "Спасибо всем командам за игру — до встречи на следующем турнире! 🔥",
+              "#EXOTIC #EXOTICCUP #MLBB #RESULT"]
+    return "\n".join(lines)

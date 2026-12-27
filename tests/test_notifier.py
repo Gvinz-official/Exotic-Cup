@@ -276,3 +276,26 @@ def test_third_place_title_in_messages():
     a = {"match_no": 4, "round": 2, "total_rounds": 2, "team_a_name": "A", "team_b_name": "B",
          "starts_at": NOW, "is_third": True}
     assert "Матч за 3-е место" in render_alert("late", a)
+
+
+def test_third_place_result_is_not_called_final():
+    from notifier import render
+    r = {**row(starts_at=NOW), "round": 2, "total_rounds": 2, "is_third": True, "winner_name": "Gamma"}
+    text = render("result", r)
+    assert "чемпион" not in text and "бронзовый призёр" in text and "Gamma" in text
+    assert "Финал" in render("result", {**r, "is_third": False})
+
+
+def test_render_in_uzbek():
+    from notifier import render
+    r = {**row(starts_at=NOW), "lobby_code": "XYZ", "referee": "Ravil"}
+    assert "O‘yin vaqti belgilandi" in render("time", r, "uz") and "Toshkent" in render("time", r, "uz")
+    assert "Hakam: Ravil" in render("lobby", r, "uz")
+
+
+def test_each_captain_gets_own_language():
+    sent = []
+    store = FakeStore([{**row(lobby_code="999"), "lang_a": "uz", "lang_b": "ru"}])
+    Notifier(store, lambda chat, text: sent.append((chat, text)) or True, clock=lambda: NOW).process()
+    by_chat = dict(sent)
+    assert "Lobbi ochildi" in by_chat[111] and "Лобби открыто" in by_chat[222]

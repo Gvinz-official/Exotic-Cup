@@ -53,7 +53,7 @@ def photo_msg(user_id=42):
 
 def test_checkin_text_and_command_call_action():
     calls = []
-    actions = {"checkin": lambda tg: calls.append(tg) or "✅ Отмечено"}
+    actions = {"checkin": lambda tg, lang: calls.append(tg) or "✅ Отмечено"}
     for text in ("✅ Мы на месте", "/checkin", "мы на месте"):
         r = handle_update(msg(text), URL, actions=actions)
         assert r["text"] == "✅ Отмечено" and r["reply_markup"] == {"remove_keyboard": True}
@@ -62,7 +62,7 @@ def test_checkin_text_and_command_call_action():
 
 def test_photo_goes_to_action_with_largest_size():
     got = []
-    actions = {"photo": lambda tg, file_id, username: got.append((tg, file_id, username)) or "Скрин отправлен"}
+    actions = {"photo": lambda tg, file_id, username, lang: got.append((tg, file_id, username)) or "Скрин отправлен"}
     r = handle_update(photo_msg(), URL, actions=actions)
     assert r["text"] == "Скрин отправлен" and got == [(42, "big", "cap")]
 
@@ -70,3 +70,40 @@ def test_photo_goes_to_action_with_largest_size():
 def test_without_actions_checkin_and_photo_get_hint():
     assert "/start" in handle_update(msg("/checkin"), URL)["text"]
     assert "/start" in handle_update(photo_msg(), URL)["text"]
+
+
+def uz_msg(text):
+    m = msg(text)
+    m["message"]["from"] = {"id": 42, "language_code": "uz"}
+    return m
+
+
+def test_uzbek_user_gets_uzbek_start_and_hint():
+    r = handle_update(uz_msg("/start"), URL)
+    assert "xush kelibsiz" in r["text"]
+    assert r["reply_markup"]["inline_keyboard"][0][0]["text"].startswith("🏆 Jamoani")
+    assert "ro‘yxatdan" in handle_update(uz_msg("salom"), URL)["text"]
+
+
+def test_team_language_wins_over_telegram_language():
+    actions = {"lang": lambda user: "ru"}
+    assert "Добро пожаловать" in handle_update(uz_msg("/start"), URL, actions=actions)["text"]
+
+
+def test_rules_per_language_from_settings_then_env_then_default():
+    texts = {"uz": "UZ qoidalar", "ru": None}
+    actions = {"rules": lambda lang: texts.get(lang)}
+    assert handle_update(uz_msg("/rules"), URL, rules="ENV", actions=actions)["text"] == "UZ qoidalar"
+    assert handle_update(msg("/rules"), URL, rules="ENV", actions=actions)["text"] == "ENV"
+    assert "Joydamiz" not in handle_update(msg("/rules"), URL)["text"]
+    assert "qoidalari" in handle_update(uz_msg("/rules"), URL)["text"]
+
+
+def test_uzbek_checkin_button_and_lang_passed_to_actions():
+    calls = []
+    actions = {"checkin": lambda tg, lang="ru": calls.append(lang) or "ok",
+               "photo": lambda tg, f, u, lang="ru": calls.append(lang) or "ok"}
+    handle_update(uz_msg("✅ Joydamiz"), URL, actions=actions)
+    handle_update({"message": {**photo_msg()["message"], "from": {"id": 5, "language_code": "uz"}}}, URL,
+                  actions=actions)
+    assert calls == ["uz", "uz"]

@@ -95,7 +95,7 @@ import asyncio
 from security import BodyLimit, TTLCache
 
 
-def _run_app(limit, chunks, headers=()):
+def _run_app(limit, chunks, headers=(), path="/", big=None):
     seen = {}
 
     async def inner(scope, receive, send):
@@ -118,8 +118,9 @@ def _run_app(limit, chunks, headers=()):
     async def send(m):
         sent.append(m)
 
-    scope = {"type": "http", "headers": [(k.encode(), v.encode()) for k, v in headers]}
-    asyncio.run(BodyLimit(inner, limit)(scope, receive, send))
+    scope = {"type": "http", "path": path, "headers": [(k.encode(), v.encode()) for k, v in headers]}
+    app = BodyLimit(inner, limit, big=big) if big else BodyLimit(inner, limit)
+    asyncio.run(app(scope, receive, send))
     return sent[0]["status"], seen.get("body")
 
 
@@ -148,3 +149,11 @@ def test_ttl_cache_ignores_value_computed_before_clear():
         return "old"
     assert c.get(stale) == "old"
     assert c.get(lambda: "new") == "new"
+
+
+def test_body_limit_allows_bigger_body_only_for_listed_path_endings():
+    big = {"/api/bracket/image": 100}
+    assert _run_app(10, [b"x" * 50], path="/secret/api/bracket/image", big=big)[0] == 200
+    assert _run_app(10, [b"x" * 150], path="/secret/api/bracket/image", big=big)[0] == 413
+    assert _run_app(10, [b"x" * 50], path="/secret/api/other", big=big)[0] == 413
+    assert _run_app(10, [b"x" * 50], path="/api/bracket/image/x", big=big)[0] == 413

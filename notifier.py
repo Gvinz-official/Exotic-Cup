@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from bracket import round_title
+from i18n import t
 from tz import TASHKENT, fmt_time  # noqa: F401  (fmt_time реэкспортируется для тестов)
 
 log = logging.getLogger("exotic.notifier")
@@ -70,30 +71,29 @@ def render_alert(kind: str, r: dict) -> str:
             "Отметьте победителя в сетке или проверьте, что случилось.")
 
 
-def render(kind: str, r: dict) -> str:
-    title = round_title(r["round"], r["total_rounds"], 1 if r.get("is_third") else 0)
-    head = f"Матч #{r['match_no']} ({title})"
+def render(kind: str, r: dict, lang: str = "ru") -> str:
+    third = bool(r.get("is_third"))
+    title = round_title(r["round"], r["total_rounds"], 1 if third else 0, lang)
+    head = t(lang, "head", no=r["match_no"], title=title)
     vs = f"⚔️ {r['team_a_name']} vs {r['team_b_name']}"
+    when = fmt_time(r["starts_at"], lang) if r.get("starts_at") else ""
     if kind == "time":
-        return (f"⏰ Время матча назначено!\n\n🏆 Exotic Cup — {head}\n{vs}\n"
-                f"📅 {fmt_time(r['starts_at'])} (по Ташкенту)\n\nЗа час до игры я пришлю напоминание.")
+        return t(lang, "n_time", head=head, vs=vs, when=when)
     if kind == "reminder":
-        return (f"⏰ До матча остался час! {head}\n{vs} — в {fmt_time(r['starts_at'])}\n\n"
-                "Проверьте MLBB, интернет и заряд. Код лобби пришлю перед игрой.")
+        return t(lang, "n_reminder", head=head, vs=vs, when=when)
     if kind == "lobby":
-        referee = f"\n👮 Судья: {r['referee']}" if r.get("referee") else ""
-        return (f"🔑 Лобби открыто! {head}\n{vs}\n\n🎮 Код лобби: {r['lobby_code']}{referee}\n\n"
-                "Заходите вовремя и проверьте, что ваш игровой ID совпадает с заявкой.")
+        referee = t(lang, "n_referee", name=r["referee"]) if r.get("referee") else ""
+        return t(lang, "n_lobby", head=head, vs=vs, code=r["lobby_code"], referee=referee)
     if kind == "result":
-        final = r["round"] == r["total_rounds"]
         if r.get("technical"):
-            return (f"🏳️ {head} — техническое поражение\n{vs}\n\n"
-                    f"Техническая победа: {r['winner_name']}.\nРезультат отражён в сетке турнира.")
-        if final:
-            return f"🏆 Финал Exotic Cup завершён!\n{vs}\n\n{r['winner_name']} — чемпион турнира! Поздравляем!"
-        return f"🏁 {head} — итог\n{vs}\n\nДальше проходит: {r['winner_name']}.\nРезультат отражён в сетке турнира."
+            return t(lang, "n_technical", head=head, vs=vs, winner=r["winner_name"])
+        if third:
+            return t(lang, "n_third", vs=vs, winner=r["winner_name"])
+        if r["round"] == r["total_rounds"]:
+            return t(lang, "n_final", vs=vs, winner=r["winner_name"])
+        return t(lang, "n_result", head=head, vs=vs, winner=r["winner_name"])
     if kind == "cancel":
-        return f"↩️ {head}: результат отменён организаторами.\n{vs}\n\nИтог будет объявлен заново."
+        return t(lang, "n_cancel", head=head, vs=vs)
     raise ValueError(kind)
 
 
@@ -134,8 +134,8 @@ class Notifier:
             if item.kind == "reminder_skip":
                 self.store.notify_mark(r["match_id"], "reminder", "skip", r.get("fp_time"))
                 continue
-            text = render(item.kind, r)
-            results = [self.send(chat, text) for chat in (r["cap_a"], r["cap_b"]) if chat]
+            results = [self.send(chat, render(item.kind, r, r.get(lang_key) or "ru"))
+                       for chat, lang_key in ((r["cap_a"], "lang_a"), (r["cap_b"], "lang_b")) if chat]
             status = "ok" if results and all(results) else "fail"
             self.store.notify_mark(r["match_id"], item.kind, status, r.get(_FP[item.kind]))
             if status == "fail":

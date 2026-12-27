@@ -6,8 +6,14 @@ MONTHS = ["января", "февраля", "марта", "апреля", "ма�
           "сентября", "октября", "ноября", "декабря"]
 
 
-def fmt_time(ts: datetime) -> str:
+MONTHS_UZ = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust",
+             "sentabr", "oktabr", "noyabr", "dekabr"]
+
+
+def fmt_time(ts: datetime, lang: str = "ru") -> str:
     t = ts.astimezone(TASHKENT)
+    if lang == "uz":
+        return f"{t.day}-{MONTHS_UZ[t.month - 1]}, {t:%H:%M}"
     return f"{t.day} {MONTHS[t.month - 1]}, {t:%H:%M}"
 
 
