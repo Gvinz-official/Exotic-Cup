@@ -51,6 +51,11 @@ def handle_update(update: dict, webapp_url: str, rules: str | None = None,
     actions (всё необязательно): "lang": f(user) -> язык команды или None; "checkin": f(tg_id, lang) -> текст;
     "photo": f(tg_id, file_id, username, lang) -> текст; "rules": f(lang) -> правила из настроек или None.
     """
+    if update.get("callback_query"):
+        cq = update["callback_query"]
+        if "callback" in (actions or {}):
+            return actions["callback"](cq)
+        return {"method": "answerCallbackQuery", "callback_query_id": cq.get("id")}
     message = update.get("message") or {}
     chat = message.get("chat") or {}
     if chat.get("type") != "private":

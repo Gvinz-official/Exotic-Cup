@@ -18,7 +18,7 @@ from announce import DEFAULT_PRIZES, channel_summary, parse_post_ref, podium_pos
 from archive import archive_view, build_archive, champion_nicks
 from bracket_image import decode_png
 from uploads import decode_file
-from tz import TASHKENT
+from tz import TASHKENT, fmt_time, parse_local
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
 from admin_service import CODE_TTL, SESSION_TTL, AdminService, AuthError
@@ -101,6 +101,12 @@ class BroadcastIn(BaseModel):
     file: FileIn | None = None
 
 
+class SchedPostIn(BaseModel):
+    text: str = Field(default="", max_length=3500)
+    file: FileIn | None = None
+    post_at: str = Field(max_length=32)
+
+
 class ReportCloseIn(BaseModel):
     status: Literal["done", "rejected"]
     reply: str = Field(default="", max_length=500)
@@ -180,7 +186,7 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                   post_problem=lambda channel: None, member_count=lambda channel: None,
                   channel_photo=lambda channel, data, caption: None,
                   send_file=lambda chat, file, caption: None,
-                  store_file=lambda file, caption: None) -> APIRouter:
+                  store_file=lambda file, caption: None, sched_poke=lambda: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -848,6 +854,35 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         bg.add_task(tell_captain, res["tg_id"], tr(res["lang"], key, reply=_reply(res["lang"], data.reply)))
         return _reports()
 
+    # ---------- решения из Telegram (кнопки в чате админов) ----------
+
+    def _run_now(bg) -> None:
+        for task in getattr(bg, "tasks", []):
+            fn, args, kwargs = task if isinstance(task, tuple) else (task.func, task.args, task.kwargs)
+            fn(*args, **kwargs)
+
+    def tg_report(report_id: int, action: str, actor: dict) -> str:
+        bg = BackgroundTasks()
+        if action == "a":
+            report_accept(bg, report_id=report_id, admin=actor)
+            note = "✅ Результат засчитан"
+        else:
+            report_close(ReportCloseIn(status="done" if action == "d" else "rejected"), bg, report_id=report_id,
+                         admin=actor)
+            note = "✔️ Апелляция рассмотрена" if action == "d" else "❌ Отклонено"
+        _run_now(bg)
+        return note
+
+    def tg_tp(match_id: int, team_id: int, actor: dict) -> str:
+        bg = BackgroundTasks()
+        match_win(WinIn(team_id=team_id, technical=True), bg, match_id=match_id, admin=actor)
+        _run_now(bg)
+        row = next((x for x in db.bracket_rows() if x["id"] == match_id), {})
+        winner = row.get("team_a_name") if row.get("team_a") == team_id else row.get("team_b_name")
+        return f"🏳️ Техническая победа: {winner}"
+
+    r.tg_actions = {"report": tg_report, "tp": tg_tp}
+
     # ---------- итоги турнира в канале ----------
 
     def _podium_state() -> dict:
@@ -940,6 +975,47 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
             db.audit_add(admin["login"], "правила и призы", ", ".join(changed))
         on_change()
         return texts_view(admin)
+
+    # ---------- отложенные посты ----------
+
+    def _sched_view() -> list[dict]:
+        return [{**p, "post_at": fmt_time(p["post_at"])} for p in db.sched_list()]
+
+    @r.get(base + "/api/channel/schedule")
+    def sched_view(admin: dict = Depends(manager)):
+        return _sched_view()
+
+    @r.post(base + "/api/channel/schedule")
+    def sched_create(data: SchedPostIn, admin: dict = Depends(manager)):
+        if not db.get_settings()["post_channel"]:
+            raise HTTPException(422, "Сначала укажите канал")
+        try:
+            at = parse_local(data.post_at)
+        except ValueError:
+            at = None
+        if at is None:
+            raise HTTPException(422, "Укажите дату и время публикации")
+        text, file = data.text.strip(), _file_or_422(data)
+        if not text and not file:
+            raise HTTPException(422, "Напишите текст или прикрепите файл")
+        file_id = None
+        if file:
+            # файл кладём в Telegram сейчас (через чат админов), к нужному времени остаётся только переслать его
+            file_id = store_file(file, f"🕒 Файл для поста в канале на {fmt_time(at)}: {file['name']}")
+            if not file_id:
+                raise HTTPException(502, "Telegram не принял файл. Проверьте ADMIN_CHAT_ID: файл сохраняется через чат админов")
+        db.sched_add(at, text, file_id, bool(file and file["photo"]), file and file["name"], admin["login"])
+        db.audit_add(admin["login"], "запланировал пост в канале",
+                     f"{fmt_time(at)}: {text[:150] or '—'}" + (f" + файл {file['name']}" if file else ""))
+        sched_poke()
+        return _sched_view()
+
+    @r.delete(base + "/api/channel/schedule/{post_id}")
+    def sched_delete(post_id: int = Path(ge=1, le=2**62), admin: dict = Depends(manager)):
+        db.sched_cancel(post_id)
+        db.audit_add(admin["login"], "отменил отложенный пост", f"#{post_id}")
+        sched_poke()
+        return _sched_view()
 
     # ---------- файл регламента ----------
 

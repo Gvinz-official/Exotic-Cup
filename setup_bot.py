@@ -38,5 +38,5 @@ call("setMyCommands", commands=bot.BOT_COMMANDS)
 call("setChatMenuButton", menu_button={"type": "web_app", "text": "🏆 Регистрация",
                                        "web_app": {"url": URL}})
 call("setWebhook", url=f"{URL}/tg/webhook", secret_token=bot.webhook_secret(TOKEN),
-     allowed_updates=["message"], drop_pending_updates=True)
+     allowed_updates=["message", "callback_query"], drop_pending_updates=True)
 print("Готово. Аватарку загрузите вручную: @BotFather → /setuserpic → bot-avatar.png")

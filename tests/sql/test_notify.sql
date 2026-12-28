@@ -29,6 +29,9 @@ DO $$ BEGIN
   PERFORM set_registration(false);
   PERFORM bracket_build();
   PERFORM bracket_lock((SELECT max(id)::text FROM matches));
+  -- «соперник определился» проверяем отдельно (тест 1 и в конце), здесь помечаем остальные пары
+  PERFORM notify_mark(q.match_id, 'opponent', 'ok', q.fp_opponent) FROM notify_queue() q
+  WHERE NOT (q.round = 1 AND q.match_no = 1);
 END $$;
 
 -- 1. время назначается только матчу с обеими командами; очередь получает «время» и «напоминание»
@@ -42,6 +45,8 @@ BEGIN
   ASSERT q.cap_a IS NOT NULL AND q.cap_b IS NOT NULL AND q.match_no = 1, 'captains and number';
   PERFORM notify_mark(m, 'time', 'ok', q.fp_time);
   PERFORM notify_mark(m, 'reminder', 'ok', q.fp_time);
+  ASSERT q.opponent_sent IS NULL AND q.fp_opponent ~ '^[0-9]+:[0-9]+$', 'opponent pending after lock';
+  PERFORM notify_mark(m, 'opponent', 'ok', q.fp_opponent);
   ASSERT NOT EXISTS (SELECT 1 FROM notify_queue() WHERE match_id = m), 'nothing pending';
   -- перенос: новое сообщение о времени и новое напоминание
   PERFORM match_schedule(m, now() + interval '2 days');

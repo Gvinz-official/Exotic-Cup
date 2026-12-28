@@ -1,5 +1,5 @@
 """Что видит и получает капитан: «мой матч», чек-ин, рассылки организаторов."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from bracket import is_third, round_title
 from i18n import t
@@ -29,7 +29,8 @@ def my_match(rows: list[dict], team_id: int, now: datetime) -> dict | None:
     lp = max(played, key=lambda x: x["round"]) if played else None
     last = {"id": lp["id"], "no": numbers[lp["id"]], "opponent": _side(lp, team_id)[1]} if lp else None
     out = {"id": r["id"], "last": last, "no": numbers[r["id"]], "round": round_title(r["round"], total, r.get("slot", 0)), "opponent": opp_name,
-           "starts": fmt_time(r["starts_at"]) if r.get("starts_at") else None, "lobby": None, "referee": None}
+           "starts": fmt_time(r["starts_at"]) if r.get("starts_at") else None, "lobby": None, "referee": None,
+           "starts_iso": r["starts_at"].isoformat() if r.get("starts_at") else None}
     if active:
         if opp_id is None:
             return {**out, "status": "waiting", "opponent": None}
@@ -43,8 +44,8 @@ def my_match(rows: list[dict], team_id: int, now: datetime) -> dict | None:
             return {**out, "status": "third"}
         return {**out, "status": "champion" if final else "waiting"}
     if final and not third:
-        return {**out, "status": "second", "starts": None}
-    return {**out, "status": "lost", "starts": None}
+        return {**out, "status": "second", "starts": None, "starts_iso": None}
+    return {**out, "status": "lost", "starts": None, "starts_iso": None}
 
 
 def checkin_prompt(team_name: str, lang: str = "ru") -> dict:
@@ -150,3 +151,55 @@ def deliver_with_file(send_text, send_file, messages, file: dict, sleep=None, pa
             fail += 1
         sleep(pause)
     return ok, fail
+
+
+SWAP_DEADLINE = timedelta(hours=24)
+APPEAL_WINDOW = timedelta(minutes=30)
+
+
+def _active(rows: list[dict], team_id: int) -> dict | None:
+    mine = [r for r in rows if team_id in (r["team_a"], r["team_b"])]
+    return next((r for r in sorted(mine, key=lambda x: x["round"]) if r["winner"] is None), None)
+
+
+def swap_window(rows: list[dict], team_id: int, now: datetime, locked: bool) -> dict:
+    """Окно замен по регламенту: до турнира, перед 1/8 и перед полуфиналом; закрывается за 24 часа до стадии.
+    reason: later — откроется перед следующей стадией с окном, late — срок прошёл, finished — команда выбыла."""
+    if not locked or not rows:
+        return {"open": True, "until": None, "stage": None, "reason": None}
+    total = max(r["round"] for r in rows)
+    windows = sorted({1, total - 3, total - 1} - {0, -1, -2})
+    r = _active(rows, team_id)
+    if r is None:
+        return {"open": False, "until": None, "stage": None, "reason": "finished"}
+    rnd = r["round"]
+    if rnd not in windows:
+        nxt = next((w for w in windows if w > rnd), None)
+        return {"open": False, "until": None, "stage": round_title(nxt, total) if nxt else None,
+                "reason": "later" if nxt else "finished"}
+    starts = [x["starts_at"] for x in rows if x["round"] == rnd and x.get("starts_at")]
+    deadline = min(starts) - SWAP_DEADLINE if starts else None
+    stage = round_title(rnd, total)
+    if deadline and now >= deadline:
+        return {"open": False, "until": None, "stage": stage, "reason": "late"}
+    return {"open": True, "until": deadline, "stage": stage, "reason": None}
+
+
+def appeal_target(rows: list[dict], team_id: int, now: datetime) -> dict | None:
+    """На какой матч сейчас можно подать апелляцию: 30 минут после результата и до начала своего следующего
+    матча, либо на матч, который идёт прямо сейчас. None — окно закрыто."""
+    if not rows:
+        return None
+    order = {x["id"]: i + 1 for i, x in enumerate(sorted(rows, key=lambda x: (x["round"], x["slot"])))}
+    mine = [r for r in rows if team_id in (r["team_a"], r["team_b"])]
+    active = _active(rows, team_id)
+    next_started = bool(active and active.get("starts_at") and active["starts_at"] <= now)
+    played = [r for r in mine if r["winner"] is not None and r.get("decided_at") and r["team_a"] and r["team_b"]]
+    if played:
+        last = max(played, key=lambda x: x["decided_at"])
+        until = last["decided_at"] + APPEAL_WINDOW
+        if now <= until and not next_started:
+            return {"id": last["id"], "no": order[last["id"]], "opponent": _side(last, team_id)[1], "until": until}
+    if next_started and active["team_a"] and active["team_b"]:
+        return {"id": active["id"], "no": order[active["id"]], "opponent": _side(active, team_id)[1], "until": None}
+    return None

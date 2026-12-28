@@ -149,6 +149,14 @@
   .img-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
   .ar-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 0; border-top: 1px solid rgba(120,180,255,.14); }
   .ar-row:first-child { border-top: 0; }
+  .later-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .later-row .check { display: inline-flex; gap: 8px; align-items: center; margin: 0; cursor: pointer; }
+  .later-row input[type=datetime-local] { width: auto; }
+  .sched-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid rgba(120,180,255,.14); }
+  .sched-row:first-child { border-top: 0; }
+  .sched-row .what { flex: 1; min-width: 0; }
+  .sched-row .what span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sched-row small { color: var(--muted); }
   .attach { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .attach-btn { cursor: pointer; }
   .attach input:focus-visible + .attach-name, .attach-btn:focus-within { outline: 2px solid var(--gold-hi); }
@@ -460,6 +468,7 @@
       </div>
       <div id="tfaOn" class="hidden">
         <p class="note" style="margin:0 0 14px" id="tfaOnText"></p>
+        <p class="note ok-txt" style="margin:0 0 14px">✓ Этот Telegram подтверждён: кнопки «Засчитать», «Отклонить» и «ТП» в чате админов работают от вашего имени.</p>
         <form id="tfaDisable" class="inline">
           <div><label for="tfaPw">Пароль для выключения</label><input id="tfaPw" type="password" autocomplete="current-password" maxlength="200" required></div>
           <button class="btn ghost" type="submit">Выключить</button>
@@ -545,8 +554,16 @@
         <form id="annForm" class="stack">
           <div><label for="annText">Текст</label><textarea id="annText" maxlength="3500" placeholder="Например: плей-офф стартует сегодня в 20:00"></textarea></div>
           <div class="attach"><label class="mini-btn attach-btn" for="annFile">📎 Прикрепить файл</label><input type="file" id="annFile" class="sr-only"><span class="attach-name" id="annFileName"></span><button type="button" class="mini-btn hidden" id="annFileClear">Убрать</button></div>
-          <button class="btn" type="submit">Опубликовать в канале</button>
+          <div class="later-row">
+            <label class="check"><input type="checkbox" id="annLater"> Опубликовать позже</label>
+            <input type="datetime-local" id="annAt" aria-label="Когда опубликовать (по Ташкенту)" class="hidden">
+          </div>
+          <button class="btn" type="submit" id="annSubmit">Опубликовать в канале</button>
         </form>
+        <div id="schedBox" class="hidden">
+          <h3 class="gold-text" style="margin:18px 0 6px">Запланировано</h3>
+          <div id="schedList"></div>
+        </div>
       </section>
       <section class="frame">
         <h2 class="gold-text">Так выглядит пост с результатом</h2>
@@ -1074,6 +1091,7 @@
   }
   async function loadChannel() {
     try { renderChannel(await api("/channel")); renderPodium(await api("/podium")); } catch (e) { toast(e.message); }
+    loadSched();
   }
   // ---------- итоги турнира ----------
   function renderPodium(j) {
@@ -1097,12 +1115,42 @@
     renderChannel(await send("/channel", "POST", { channel: $("chName").value.trim() }));
     toast("Канал сохранён", true);
   });
+  $("annLater").addEventListener("change", () => {
+    const on = $("annLater").checked;
+    $("annAt").classList.toggle("hidden", !on);
+    $("annSubmit").textContent = on ? "Запланировать пост" : "Опубликовать в канале";
+    if (on && !$("annAt").value) {
+      const d = new Date(Date.now() + 5 * 3600 * 1000 + 3600 * 1000);  // через час по Ташкенту
+      $("annAt").value = d.toISOString().slice(0, 16);
+    }
+  });
+  const SCHED_STATUS = { pending: "ждёт", sending: "публикуется", sent: "✓ опубликован", failed: "не удалось", cancelled: "отменён" };
+  function renderSched(list) {
+    $("schedBox").classList.toggle("hidden", !list.length);
+    $("schedList").replaceChildren(...list.map((p) => {
+      const row = el("div", "sched-row"), what = el("div", "what");
+      what.append(el("span", null, p.body || `📎 ${p.file_name}`),
+                  el("small", null, `${p.post_at} · ${SCHED_STATUS[p.status] || p.status} · ${p.author}${p.file_name && p.body ? ` · 📎 ${p.file_name}` : ""}`));
+      row.append(what);
+      if (p.status === "pending") row.append(btn("Отменить", "danger", () => ask("Отменить пост?", p.body.slice(0, 160) || p.file_name, "Отменить пост", async () => {
+        try { renderSched(await send(`/channel/schedule/${p.id}`, "DELETE")); toast("Пост отменён", true); } catch (e) { toast(e.message); }
+      })));
+      return row;
+    }));
+  }
+  async function loadSched() { try { renderSched(await api("/channel/schedule")); } catch (e) { /* список необязателен */ } }
   bindForm("annForm", async () => {
     const text = $("annText").value.trim(), file = await readFile($("annFile"));
     if (!text && !file) throw new Error("Напишите текст объявления или прикрепите файл");
-    const preview = (text.length > 160 ? text.slice(0, 160) + "…" : text) + fileLine($("annFile"));
-    await new Promise((resolve, reject) => ask("Опубликовать в канале?", preview, "Опубликовать", async () => {
-      try { await send("/channel/announce", "POST", { text, file }); $("annText").value = ""; clearAnnFile(); toast("Объявление опубликовано", true); resolve(); } catch (e) { reject(e); }
+    const later = $("annLater").checked, at = $("annAt").value;
+    if (later && !at) throw new Error("Укажите, когда опубликовать");
+    const preview = (later ? `🕒 ${at.replace("T", " ")} (Ташкент)\n` : "") + (text.length > 160 ? text.slice(0, 160) + "…" : text) + fileLine($("annFile"));
+    await new Promise((resolve, reject) => ask(later ? "Запланировать пост?" : "Опубликовать в канале?", preview, later ? "Запланировать" : "Опубликовать", async () => {
+      try {
+        if (later) { renderSched(await send("/channel/schedule", "POST", { text, file, post_at: at })); toast("Пост запланирован", true); }
+        else { await send("/channel/announce", "POST", { text, file }); toast("Объявление опубликовано", true); }
+        $("annText").value = ""; clearAnnFile(); resolve();
+      } catch (e) { reject(e); }
     }));
   });
   function applyStreamer(on) {

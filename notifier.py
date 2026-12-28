@@ -15,7 +15,8 @@ from tz import TASHKENT, fmt_time  # noqa: F401  (fmt_time реэкспорти�
 log = logging.getLogger("exotic.notifier")
 
 REMINDER_BEFORE = timedelta(hours=1)
-_ORDER = {"cancel": 0, "result": 1, "time": 2, "lobby": 3, "reminder": 4, "reminder_skip": 5}
+_ORDER = {"cancel": 0, "result": 1, "opponent": 2, "opponent_skip": 2, "time": 3, "lobby": 4, "reminder": 5,
+          "reminder_skip": 6}
 
 
 @dataclass
@@ -29,6 +30,10 @@ def due_items(rows: list[dict], now: datetime) -> list[Item]:
     items: list[Item] = []
     for r in rows:
         start = r.get("starts_at")
+        fp_opp = r.get("fp_opponent")
+        if fp_opp and r.get("opponent_sent") != fp_opp and not r.get("winner_name"):
+            # время уже назначено — капитаны узнают соперника из сообщения о времени
+            items.append(Item(now, "opponent_skip" if start else "opponent", r))
         if start and r.get("time_sent") is None:
             items.append(Item(now, "time", r))
         if start and r.get("reminder_sent") is None:
@@ -46,6 +51,7 @@ def due_items(rows: list[dict], now: datetime) -> list[Item]:
 
 
 LATE_AFTER = timedelta(minutes=30)
+TP_AFTER = timedelta(minutes=10)
 LOBBY_BEFORE = timedelta(minutes=15)
 
 
@@ -58,15 +64,30 @@ def alert_items(rows: list[dict], now: datetime) -> list[Item]:
             continue
         if not r.get("lobby_code") and r.get("alert_lobby") != r["fp"] and now < start:
             items.append(Item(max(now, start - LOBBY_BEFORE), "nolobby", r))
+        if r.get("lobby_code") and r.get("alert_tp") != r["fp"]:
+            items.append(Item(max(now, start + TP_AFTER), "tp", r))
         if r.get("alert_late") != r["fp"]:
             items.append(Item(max(now, start + LATE_AFTER), "late", r))
     return sorted(items, key=lambda i: (i.due, i.kind != "nolobby"))
+
+
+def alert_markup(kind: str, r: dict) -> dict | None:
+    """Кнопки «ТП» под напоминанием: нажать может только админ с подтверждённым Telegram."""
+    if kind != "tp" or not r.get("team_a") or not r.get("team_b"):
+        return None
+    return {"inline_keyboard": [
+        [{"text": f"🏳️ ТП — победа {r['team_a_name']}"[:60], "callback_data": f"tp:{r['match_id']}:{r['team_a']}"}],
+        [{"text": f"🏳️ ТП — победа {r['team_b_name']}"[:60], "callback_data": f"tp:{r['match_id']}:{r['team_b']}"}]]}
 
 
 def render_alert(kind: str, r: dict) -> str:
     head = f"Матч #{r['match_no']} ({round_title(r['round'], r['total_rounds'], 1 if r.get('is_third') else 0)}): {r['team_a_name']} vs {r['team_b_name']}"
     if kind == "nolobby":
         return f"⚠️ {head}\nНачало в {fmt_time(r['starts_at'])}, а код лобби ещё не назначен."
+    if kind == "tp":
+        return (f"🏳️ {head}\nПрошло 10 минут после начала ({fmt_time(r['starts_at'])}), результата нет. "
+                "Если команда не пришла в полном составе — поставьте техническое поражение кнопкой ниже "
+                "(нужен Telegram, привязанный в профиле панели).")
     return (f"⏳ {head}\nМатч начался в {fmt_time(r['starts_at'])}, прошло 30 минут, а результата нет. "
             "Отметьте победителя в сетке или проверьте, что случилось.")
 
@@ -94,10 +115,12 @@ def render(kind: str, r: dict, lang: str = "ru") -> str:
         return t(lang, "n_result", head=head, vs=vs, winner=r["winner_name"])
     if kind == "cancel":
         return t(lang, "n_cancel", head=head, vs=vs)
+    if kind == "opponent":
+        return t(lang, "n_opponent", head=head, vs=vs)
     raise ValueError(kind)
 
 
-_FP = {"time": "fp_time", "reminder": "fp_time", "lobby": "fp_lobby", "result": "fp_result",
+_FP = {"opponent": "fp_opponent", "time": "fp_time", "reminder": "fp_time", "lobby": "fp_lobby", "result": "fp_result",
        "cancel": "fp_cancel"}
 
 
@@ -134,6 +157,9 @@ class Notifier:
             if item.kind == "reminder_skip":
                 self.store.notify_mark(r["match_id"], "reminder", "skip", r.get("fp_time"))
                 continue
+            if item.kind == "opponent_skip":
+                self.store.notify_mark(r["match_id"], "opponent", "skip", r.get("fp_opponent"))
+                continue
             results = [self.send(chat, render(item.kind, r, r.get(lang_key) or "ru"))
                        for chat, lang_key in ((r["cap_a"], "lang_a"), (r["cap_b"], "lang_b")) if chat]
             status = "ok" if results and all(results) else "fail"
@@ -145,9 +171,9 @@ class Notifier:
                 if item.due > now:
                     upcoming = item.due if upcoming is None else min(upcoming, item.due)
                     continue
-                self.admin_send(render_alert(item.kind, item.row))
-                self.store.admin_alert_mark(item.row["match_id"], "late" if item.kind == "late" else "lobby",
-                                            item.row["fp"])
+                self.admin_send(render_alert(item.kind, item.row), alert_markup(item.kind, item.row))
+                self.store.admin_alert_mark(item.row["match_id"],
+                                            {"late": "late", "tp": "tp"}.get(item.kind, "lobby"), item.row["fp"])
         # что-то отправили — сразу ещё один проход (новый итог после «отменён», свежие данные)
         return now if handled else upcoming
 

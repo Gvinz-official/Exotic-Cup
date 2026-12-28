@@ -126,3 +126,11 @@ def test_rules_sends_regulation_file_when_uploaded():
 def test_rules_falls_back_to_text_without_file():
     r = handle_update(msg("/rules"), URL, actions={"rules_file": lambda: None})
     assert r["method"] == "sendMessage" and r["text"].startswith("📜")
+
+
+def test_callback_query_goes_to_callback_action():
+    cq = {"callback_query": {"id": "q1", "from": {"id": 5}, "data": "rep:a:7"}}
+    assert handle_update(cq, URL) == {"method": "answerCallbackQuery", "callback_query_id": "q1"}
+    got = []
+    r = handle_update(cq, URL, actions={"callback": lambda q: got.append(q["data"]) or {"method": "answerCallbackQuery", "text": "ok"}})
+    assert got == ["rep:a:7"] and r["text"] == "ok"

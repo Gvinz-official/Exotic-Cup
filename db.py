@@ -15,7 +15,7 @@ _CODES = {"EC001": 409, "EC002": 409, "EC003": 409, "EC004": 422, "EC005": 404, 
           "EC020": 403, "EC021": 409, "EC022": 409, "EC023": 404,
           "EC030": 409, "EC031": 409, "EC032": 409, "EC033": 409, "EC034": 409, "EC035": 409,
           "EC036": 409, "EC037": 409, "EC040": 422, "EC041": 422,
-          "EC042": 409, "EC043": 409, "EC044": 409}
+          "EC042": 409, "EC043": 409, "EC044": 409, "EC045": 422}
 
 
 class DbError(Exception):
@@ -368,3 +368,34 @@ def get_rules_file() -> dict | None:
     raw = _call("SELECT get_rules_file() AS v")[0]["v"] or ""
     parts = raw.split("|", 2)
     return {"file_id": parts[0], "name": parts[1], "date": parts[2]} if len(parts) == 3 and parts[0] else None
+
+
+def admin_by_tg(tg_id: int) -> dict | None:
+    rows = _call("SELECT * FROM admin_by_tg(%s)", (tg_id,))
+    return rows[0] if rows else None
+
+
+# ---------- отложенные посты ----------
+
+def sched_add(at, body: str, file_id: str | None, photo: bool, name: str | None, author: str) -> int:
+    return _call("SELECT sched_add(%s, %s, %s, %s, %s, %s) AS id", (at, body, file_id, photo, name, author))[0]["id"]
+
+
+def sched_list() -> list[dict]:
+    return _call("SELECT * FROM sched_list()")
+
+
+def sched_cancel(post_id: int) -> None:
+    _call("SELECT sched_cancel(%s)", (post_id,))
+
+
+def sched_take_due() -> list[dict]:
+    return _call("SELECT * FROM sched_take_due()")
+
+
+def sched_done(post_id: int, ok: bool) -> None:
+    _call("SELECT sched_done(%s, %s)", (post_id, ok))
+
+
+def sched_next():
+    return _call("SELECT sched_next() AS at")[0]["at"]

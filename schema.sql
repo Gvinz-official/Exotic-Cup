@@ -564,6 +564,16 @@ $$;
 
 DROP FUNCTION IF EXISTS match_win(bigint, bigint);
 -- Счёт матча (у победителя больше) и ссылка на пост с результатом в канале «чат:сообщение».
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS decided_at timestamptz;   -- когда отмечен победитель (срок апелляции)
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS alert_tp text;            -- напоминание админам «10 минут — ТП?»
+-- «Соперник определился»: уже известные пары при обновлении не рассылаем заново.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_name = 'matches' AND column_name = 'opponent_sent') THEN
+        ALTER TABLE matches ADD COLUMN opponent_sent text;
+        UPDATE matches SET opponent_sent = COALESCE(team_a::text, '') || ':' || COALESCE(team_b::text, '');
+    END IF;
+END $$;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS score_a smallint;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS score_b smallint;
 ALTER TABLE matches ADD COLUMN IF NOT EXISTS post_ref text;
@@ -588,7 +598,7 @@ BEGIN
         RAISE EXCEPTION 'Этой команды нет в матче' USING ERRCODE = 'EC033';
     END IF;
     -- если «отменён» ещё не ушёл, капитаны получат сначала его, потом новый результат
-    UPDATE matches SET winner = p_team, technical = COALESCE(p_technical, false),
+    UPDATE matches SET winner = p_team, technical = COALESCE(p_technical, false), decided_at = now(),
                        result_sent = CASE WHEN result_sent = 'undo' THEN 'undo' ELSE NULL END
     WHERE id = p_match;
     PERFORM _feed_next(m.round, m.slot, p_team);
@@ -621,7 +631,7 @@ BEGIN
                 USING ERRCODE = 'EC034';
         END IF;
     END IF;
-    UPDATE matches SET winner = NULL, technical = false, score_a = NULL, score_b = NULL, post_ref = NULL,
+    UPDATE matches SET winner = NULL, technical = false, score_a = NULL, score_b = NULL, post_ref = NULL, decided_at = NULL,
                        result_sent = CASE WHEN result_sent IN ('ok', 'undo') THEN 'undo' ELSE NULL END
     WHERE id = p_match;
     PERFORM _feed_next(m.round, m.slot, NULL);
@@ -756,6 +766,7 @@ LANGUAGE sql IMMUTABLE AS $$
         WHEN 'lobby'    THEN COALESCE(m.lobby_code, '') || '|' || COALESCE(m.referee, '') || '|' || COALESCE(m.lobby_at::text, '')
         WHEN 'result'   THEN COALESCE(m.winner::text, '') || '|' || m.technical::text
         WHEN 'cancel'   THEN COALESCE(m.result_sent, '')
+        WHEN 'opponent' THEN COALESCE(m.team_a::text, '') || ':' || COALESCE(m.team_b::text, '')
     END;
 $$;
 
@@ -768,7 +779,7 @@ RETURNS TABLE (match_id bigint, match_no int, round int, total_rounds int,
                lobby_code text, referee text, lobby_at timestamptz,
                time_sent text, reminder_sent text, lobby_sent text, result_sent text,
                fp_time text, fp_lobby text, fp_result text, fp_cancel text, is_third boolean,
-               lang_a text, lang_b text)
+               lang_a text, lang_b text, opponent_sent text, fp_opponent text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     WITH numbered AS (
         SELECT m, (row_number() OVER (ORDER BY m.round, m.slot))::int AS no,
@@ -779,12 +790,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
            w.team_name, (n.m).technical, (n.m).starts_at, (n.m).lobby_code, (n.m).referee, (n.m).lobby_at,
            (n.m).time_sent, (n.m).reminder_sent, (n.m).lobby_sent, (n.m).result_sent,
            _notify_fp(n.m, 'time'), _notify_fp(n.m, 'lobby'), _notify_fp(n.m, 'result'), _notify_fp(n.m, 'cancel'),
-           ((n.m).round = n.total AND (n.m).slot = 1), a.lang, b.lang
+           ((n.m).round = n.total AND (n.m).slot = 1), a.lang, b.lang,
+           (n.m).opponent_sent, _notify_fp(n.m, 'opponent')
     FROM numbered n
     JOIN teams a ON a.id = (n.m).team_a
     JOIN teams b ON b.id = (n.m).team_b
     LEFT JOIN teams w ON w.id = (n.m).winner
     WHERE _bracket_state() = 'locked' AND (
+          ((n.m).winner IS NULL AND (n.m).opponent_sent IS DISTINCT FROM _notify_fp(n.m, 'opponent')) OR
           ((n.m).starts_at IS NOT NULL AND (n.m).time_sent IS NULL)
        OR ((n.m).starts_at IS NOT NULL AND (n.m).reminder_sent IS NULL)
        OR ((n.m).lobby_code IS NOT NULL AND (n.m).lobby_sent IS NULL)
@@ -801,7 +814,8 @@ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
         reminder_sent = CASE WHEN p_kind = 'reminder' THEN p_status ELSE m.reminder_sent END,
         lobby_sent    = CASE WHEN p_kind = 'lobby'    THEN p_status ELSE m.lobby_sent END,
         result_sent   = CASE WHEN p_kind = 'result'   THEN p_status
-                             WHEN p_kind = 'cancel'   THEN NULL ELSE m.result_sent END
+                             WHEN p_kind = 'cancel'   THEN NULL ELSE m.result_sent END,
+        opponent_sent = CASE WHEN p_kind = 'opponent' THEN p_fp ELSE m.opponent_sent END
     WHERE m.id = p_match AND _notify_fp(m, p_kind) IS NOT DISTINCT FROM p_fp;
 $$;
 
@@ -813,11 +827,11 @@ RETURNS TABLE (id bigint, round int, slot int, team_a bigint, team_a_name text,
                team_b bigint, team_b_name text, winner bigint, technical boolean,
                starts_at timestamptz, lobby_code text, referee text, lobby_at timestamptz,
                time_sent text, reminder_sent text, lobby_sent text, result_sent text,
-               score_a smallint, score_b smallint, post_ref text)
+               score_a smallint, score_b smallint, post_ref text, decided_at timestamptz)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     SELECT m.id, m.round, m.slot, m.team_a, a.team_name, m.team_b, b.team_name, m.winner,
            m.technical, m.starts_at, m.lobby_code, m.referee, m.lobby_at,
-           m.time_sent, m.reminder_sent, m.lobby_sent, m.result_sent, m.score_a, m.score_b, m.post_ref
+           m.time_sent, m.reminder_sent, m.lobby_sent, m.result_sent, m.score_a, m.score_b, m.post_ref, m.decided_at
     FROM matches m
     LEFT JOIN teams a ON a.id = m.team_a
     LEFT JOIN teams b ON b.id = m.team_b
@@ -1125,7 +1139,8 @@ ALTER TABLE matches ADD COLUMN IF NOT EXISTS alert_lobby text;
 DROP FUNCTION IF EXISTS admin_alert_queue();
 CREATE FUNCTION admin_alert_queue()
 RETURNS TABLE (match_id bigint, match_no int, round int, total_rounds int, team_a_name text, team_b_name text,
-               starts_at timestamptz, lobby_code text, alert_late text, alert_lobby text, fp text, is_third boolean)
+               starts_at timestamptz, lobby_code text, alert_late text, alert_lobby text, fp text, is_third boolean,
+               team_a bigint, team_b bigint, alert_tp text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
     WITH numbered AS (
         SELECT m, (row_number() OVER (ORDER BY m.round, m.slot))::int AS no,
@@ -1133,7 +1148,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
         FROM matches m
     )
     SELECT (n.m).id, n.no, (n.m).round, n.total, a.team_name, b.team_name, (n.m).starts_at, (n.m).lobby_code,
-           (n.m).alert_late, (n.m).alert_lobby, (n.m).starts_at::text, ((n.m).round = n.total AND (n.m).slot = 1)
+           (n.m).alert_late, (n.m).alert_lobby, (n.m).starts_at::text, ((n.m).round = n.total AND (n.m).slot = 1),
+           (n.m).team_a, (n.m).team_b, (n.m).alert_tp
     FROM numbered n
     JOIN teams a ON a.id = (n.m).team_a
     JOIN teams b ON b.id = (n.m).team_b
@@ -1148,6 +1164,8 @@ BEGIN
         UPDATE matches SET alert_late = p_fp WHERE id = p_match;
     ELSIF p_kind = 'lobby' THEN
         UPDATE matches SET alert_lobby = p_fp WHERE id = p_match;
+    ELSIF p_kind = 'tp' THEN
+        UPDATE matches SET alert_tp = p_fp WHERE id = p_match;
     ELSE
         RAISE EXCEPTION 'Неизвестное напоминание' USING ERRCODE = 'EC040';
     END IF;
@@ -1388,3 +1406,90 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION get_rules_file() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION get_rules_file() TO exotic_app;
+
+-- ---------- Решения из Telegram: админ с подтверждённым Telegram (включённая 2FA) ----------
+CREATE OR REPLACE FUNCTION admin_by_tg(p_tg bigint)
+RETURNS TABLE (id bigint, login text, is_owner boolean, is_judge boolean, is_senior boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT a.id, a.login, a.is_owner, a.is_judge, a.is_senior
+    FROM admins a WHERE a.tg_chat_id = p_tg AND a.twofa AND a.active LIMIT 1;
+$$;
+REVOKE ALL ON FUNCTION admin_by_tg(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_by_tg(bigint) TO exotic_app;
+
+-- ---------- Отложенные посты в канал ----------
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+    id         bigserial PRIMARY KEY,
+    post_at    timestamptz NOT NULL,
+    body       text NOT NULL DEFAULT '' CHECK (char_length(body) <= 3500),
+    file_id    text,
+    file_photo boolean NOT NULL DEFAULT false,
+    file_name  text,
+    author     text NOT NULL,
+    status     text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'cancelled')),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+REVOKE ALL ON scheduled_posts FROM PUBLIC;
+REVOKE ALL ON SEQUENCE scheduled_posts_id_seq FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION sched_add(p_at timestamptz, p_body text, p_file_id text, p_photo boolean,
+                                     p_name text, p_author text) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_id bigint;
+BEGIN
+    IF p_at < now() + interval '1 minute' OR p_at > now() + interval '30 days' THEN
+        RAISE EXCEPTION 'Время публикации — от 1 минуты до 30 дней вперёд' USING ERRCODE = 'EC045';
+    END IF;
+    IF btrim(COALESCE(p_body, '')) = '' AND p_file_id IS NULL THEN
+        RAISE EXCEPTION 'Нужен текст или файл' USING ERRCODE = 'EC004';
+    END IF;
+    IF (SELECT count(*) FROM scheduled_posts WHERE status = 'pending') >= 50 THEN
+        RAISE EXCEPTION 'Уже 50 запланированных постов' USING ERRCODE = 'EC045';
+    END IF;
+    INSERT INTO scheduled_posts (post_at, body, file_id, file_photo, file_name, author)
+    VALUES (p_at, btrim(COALESCE(p_body, '')), p_file_id, COALESCE(p_photo, false), left(p_name, 120), left(p_author, 40))
+    RETURNING id INTO v_id;
+    RETURN v_id;
+END $$;
+
+CREATE OR REPLACE FUNCTION sched_list()
+RETURNS TABLE (id bigint, post_at timestamptz, body text, file_name text, author text, status text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT s.id, s.post_at, s.body, s.file_name, s.author, s.status FROM scheduled_posts s
+    WHERE s.status IN ('pending', 'sending') OR s.post_at > now() - interval '2 days'
+    ORDER BY s.post_at DESC LIMIT 60;
+$$;
+
+CREATE OR REPLACE FUNCTION sched_cancel(p_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    UPDATE scheduled_posts SET status = 'cancelled' WHERE id = p_id AND status = 'pending';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Пост уже опубликован или отменён' USING ERRCODE = 'EC005';
+    END IF;
+END $$;
+
+-- Забрать наступившие посты: помечаем 'sending' сразу, чтобы второй процесс не отправил их ещё раз.
+CREATE OR REPLACE FUNCTION sched_take_due()
+RETURNS TABLE (id bigint, body text, file_id text, file_photo boolean, file_name text, author text)
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE scheduled_posts s SET status = 'sending'
+    WHERE s.id IN (SELECT x.id FROM scheduled_posts x WHERE x.status = 'pending' AND x.post_at <= now()
+                   ORDER BY x.post_at LIMIT 10 FOR UPDATE SKIP LOCKED)
+    RETURNING s.id, s.body, s.file_id, s.file_photo, s.file_name, s.author;
+$$;
+
+CREATE OR REPLACE FUNCTION sched_done(p_id bigint, p_ok boolean) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    UPDATE scheduled_posts SET status = CASE WHEN p_ok THEN 'sent' ELSE 'failed' END WHERE id = p_id AND status = 'sending';
+$$;
+
+CREATE OR REPLACE FUNCTION sched_next() RETURNS timestamptz
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT min(post_at) FROM scheduled_posts WHERE status = 'pending';
+$$;
+
+REVOKE ALL ON FUNCTION sched_add(timestamptz, text, text, boolean, text, text), sched_list(), sched_cancel(bigint),
+    sched_take_due(), sched_done(bigint, boolean), sched_next() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION sched_add(timestamptz, text, text, boolean, text, text), sched_list(), sched_cancel(bigint),
+    sched_take_due(), sched_done(bigint, boolean), sched_next() TO exotic_app;

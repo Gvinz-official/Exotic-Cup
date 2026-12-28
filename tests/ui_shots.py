@@ -104,6 +104,16 @@ def handler(route, request):
         if path.endswith("/accept"):
             return route.fulfill(json={"reports": [], "bracket": {"state": "locked", "champion": None, "rounds": []}})
         return route.fulfill(json=[])
+    if path.startswith("/panel-test/api/channel/schedule"):
+        sched = STATE.setdefault("sched", [])
+        if request.method == "POST":
+            body = json.loads(request.post_data)
+            POSTS.append((path, {"text": body["text"], "post_at": body["post_at"], "file": body["file"]}))
+            sched.append({"id": len(sched) + 1, "post_at": "28 декабря, 21:00", "body": body["text"], "file_name": None,
+                          "author": "boss", "status": "pending"})
+        if request.method == "DELETE":
+            POSTS.append((path, "DELETE")); sched[0]["status"] = "cancelled"
+        return route.fulfill(json=sched)
     if path == "/panel-test/api/rules-file":
         if request.method == "POST":
             body = json.loads(request.post_data)
@@ -292,15 +302,27 @@ with sync_playwright() as pw:
     pg.wait_for_timeout(300)
     pg.screenshot(path=OUT / "5-closed.png")
 
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    _soon = (_dt.now(_tz.utc) + _td(hours=1, minutes=30)).isoformat()
+    _appeal = (_dt.now(_tz.utc) + _td(minutes=12)).isoformat()
     MY = {**TEAMS[0], "match": {"id": 1, "last": None, "no": 1, "round": "Полуфинал", "status": "upcoming", "opponent": "<b>Frost</b> Wolves",
-                                "starts": "25 декабря, 19:00", "lobby": "325554", "referee": "Ravil"},
-          "checkin": {"open": True, "done": None}, "request": None}
+                                "starts": "25 декабря, 19:00", "lobby": "325554", "referee": "Ravil", "starts_iso": _soon,
+                                "appeal": {"id": 1, "no": 1, "opponent": "<b>Frost</b> Wolves", "until": _appeal}},
+          "checkin": {"open": True, "done": None}, "request": None,
+          "swap": {"open": True, "until": None, "until_text": "30 декабря, 18:00", "stage": "Полуфинал", "reason": None}}
     STATE["status"] = {"taken": 5, "max_teams": 32, "open": False, "registration_open": False, "bracket_state": "locked", "my_team": MY}
     pg = page(**mobile)
     pg.goto("http://ec.test/")
     pg.wait_for_timeout(300)
     assert "<b>Frost</b>" in pg.inner_text("#matchCard") and pg.query_selector("#matchCard b") is None, "match xss"
     assert pg.is_visible("#checkinBtn") and "325554" in pg.inner_text("#matchCard")
+    pg.wait_for_timeout(1100)
+    card = pg.inner_text("#matchCard")
+    assert "До начала: 1 ч 29 мин" in card or "До начала: 1 ч 30 мин" in card, card
+    assert "осталось 11:" in card or "осталось 12:" in card, card
+    assert "Замены — до 30 декабря, 18:00" in pg.inner_text("#swapInfo") and pg.is_enabled("#swapBtn")
+    pg.click("#matchCard .copy-btn"); pg.wait_for_timeout(150)
+    assert "скопирован" in pg.inner_text("#toast")
     pg.screenshot(path=OUT / "6-mine.png", full_page=True)
     pg.click('.lang-switch [data-lang="uz"]')
     pg.wait_for_timeout(150)
@@ -459,6 +481,16 @@ with sync_playwright() as pw:
     pg.click("#okBtn")
     pg.wait_for_timeout(300)
     assert POSTS[-1] == ("/panel-test/api/channel/announce", {"text": "Плей-офф в 20:00", "file": None}), POSTS[-1]
+    pg.check("#annLater")
+    assert pg.is_visible("#annAt") and pg.inner_text("#annSubmit") == "Запланировать пост" and pg.input_value("#annAt")
+    pg.fill("#annAt", "2026-12-28T21:00"); pg.fill("#annText", "Финал через час")
+    pg.click("#annSubmit"); pg.wait_for_timeout(200); pg.click("#okBtn"); pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/channel/schedule", {"text": "Финал через час", "post_at": "2026-12-28T21:00", "file": None}), POSTS[-1]
+    assert "Финал через час" in pg.inner_text("#schedList") and "ждёт" in pg.inner_text("#schedList")
+    pg.screenshot(path=OUT / "17b-channel-scheduled.png", full_page=True)
+    pg.click('#schedList .mini-btn'); pg.wait_for_timeout(150); pg.click("#okBtn"); pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/channel/schedule/1", "DELETE") and "отменён" in pg.inner_text("#schedList")
+    pg.uncheck("#annLater")
     pg.set_input_files("#annFile", files=[{"name": "schedule.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 test"}])
     assert "schedule.pdf" in pg.inner_text("#annFileName") and pg.is_visible("#annFileClear")
     pg.click("#annForm .btn"); pg.wait_for_timeout(200)

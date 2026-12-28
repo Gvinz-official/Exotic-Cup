@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -29,6 +30,8 @@ from roster import clashes, clean_text, validate_roster  # noqa: E402
 import captain  # noqa: E402
 from i18n import t as tr  # noqa: E402
 from uploads import decode_shots, report_caption  # noqa: E402
+from tz import fmt_time  # noqa: E402
+from scheduler import Scheduler  # noqa: E402
 import backup  # noqa: E402
 import time as _time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
@@ -60,7 +63,13 @@ admins = AdminService(db, SECRET, lambda chat, code, purpose:
 
 
 notifier = Notifier(db, lambda chat, text: notify.send_text(BOT_TOKEN, chat, text),
-                    admin_send=lambda text: notify.send(BOT_TOKEN, ADMIN_CHAT_IDS, text) if ADMIN_CHAT_IDS else None)
+                    admin_send=lambda text, markup=None: notify.send(BOT_TOKEN, ADMIN_CHAT_IDS, text, markup)
+                    if ADMIN_CHAT_IDS else None)
+
+
+scheduler = Scheduler(db, lambda: db.get_settings()["post_channel"],
+                      lambda ch, text: notify.post_message(BOT_TOKEN, ch, text),
+                      lambda ch, file, caption: notify.send_file(BOT_TOKEN, ch, file, caption))
 
 
 async def bootstrap_owner() -> None:
@@ -99,6 +108,7 @@ async def lifespan(_app: FastAPI):
                                                int(os.getenv("KEEPALIVE_SECONDS", "600"))))]
     tasks.append(asyncio.create_task(notifier.run()))
     tasks.append(asyncio.create_task(channel_stats_loop()))
+    tasks.append(asyncio.create_task(scheduler.run()))
     tasks.append(asyncio.create_task(backup.run(
         db, lambda chat, name, data, caption: notify.send_document(BOT_TOKEN, chat, name, data, caption),
         ADMIN_CHAT_IDS, int(os.getenv("BACKUP_HOUR", "4")))))
@@ -115,7 +125,8 @@ app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
 app.add_middleware(BodyLimit, limit=64 * 1024, big={"/api/bracket/image": 1_500_000, "/api/report": 4_500_000,
                                                      "/api/channel/announce": 12_000_000, "/api/broadcast": 12_000_000,
                                                      "/message": 12_000_000,
-                                                     "/api/rules-file": 12_000_000})
+                                                     "/api/rules-file": 12_000_000,
+                                                     "/api/channel/schedule": 12_000_000})
 status_cache = TTLCache(10)
 bracket_cache = TTLCache(15)
 settings_cache = TTLCache(30)
@@ -215,8 +226,15 @@ def captain_view(team: dict, bracket_state: str) -> dict:
     """Своя команда для Mini App: состав, текущий матч, чек-ин и запрос замены."""
     view = public_team(team)
     view["lang"] = team.get("lang") or "ru"
-    view["match"] = (captain.my_match(db.bracket_rows(), team["id"], datetime.now(timezone.utc))
-                     if bracket_state == "locked" else None)
+    now = datetime.now(timezone.utc)
+    rows = db.bracket_rows() if bracket_state == "locked" else []
+    view["match"] = captain.my_match(rows, team["id"], now) if bracket_state == "locked" else None
+    iso = lambda d: d.isoformat() if d else None
+    win = captain.swap_window(rows, team["id"], now, bracket_state == "locked")
+    view["swap"] = {**win, "until": iso(win["until"]), "until_text": fmt_time(win["until"]) if win["until"] else None}
+    target = captain.appeal_target(rows, team["id"], now) if rows else None
+    if view["match"] is not None:
+        view["match"]["appeal"] = {**target, "until": iso(target["until"])} if target else None
     view["checkin"] = {"open": settings_cache.get(db.get_settings)["checkin_open"] == "1",
                        "done": team.get("checked_in")}
     req = db.roster_request_mine(team["tg_id"])
@@ -280,6 +298,15 @@ def api_checkin(data: StatusIn):
 def api_roster_request(data: RosterRequestIn, bg: BackgroundTasks):
     """Капитан описывает замену словами; состав меняет организатор в панели."""
     tg_id = _captain_tg(data.init_data)
+    team = db.team_by_tg(tg_id)
+    if team:
+        state = db.info()["bracket_state"]
+        win = captain.swap_window(db.bracket_rows() if state == "locked" else [], team["id"],
+                                  datetime.now(timezone.utc), state == "locked")
+        if not win["open"]:
+            raise HTTPException(409, {"later": f"Замены сейчас закрыты. Окно откроется перед стадией «{win['stage']}».",
+                                      "late": f"Окно замен перед стадией «{win['stage']}» закрылось за 24 часа до её начала.",
+                                      "finished": "Команда завершила турнир — замены больше не нужны."}[win["reason"]])
     try:
         note = captain.request_note(data.who, data.to, data.reason)
     except ValueError as exc:
@@ -303,15 +330,18 @@ class ReportIn(BaseModel):
 report_limiter = captain.PhotoLimiter(limit=6, window=600)
 
 
-def send_report(caption: str, shots: list[bytes]) -> None:
-    """Заявка в чаты админов: скрины с подписью на первом, без скринов — текстом."""
+def report_buttons(kind: str, report_id: int) -> dict:
+    first = ("✅ Засчитать", "a") if kind == "result" else ("✔️ Рассмотрено", "d")
+    return {"inline_keyboard": [[{"text": first[0], "callback_data": f"rep:{first[1]}:{report_id}"},
+                                 {"text": "❌ Отклонить", "callback_data": f"rep:r:{report_id}"}]]}
+
+
+def send_report(caption: str, shots: list[bytes], markup: dict | None = None) -> None:
+    """Заявка в чаты админов: сначала скрины, затем текст заявки с кнопками решения."""
     for chat in ADMIN_CHAT_IDS:
-        if not shots:
-            notify.send(BOT_TOKEN, [chat], caption)
-            continue
         for i, data in enumerate(shots):
-            notify.send_file(BOT_TOKEN, chat, {"data": data, "name": f"proof-{i + 1}.jpg", "photo": True},
-                             caption if i == 0 else "")
+            notify.send_file(BOT_TOKEN, chat, {"data": data, "name": f"proof-{i + 1}.jpg", "photo": True}, "")
+        notify.send(BOT_TOKEN, [chat], caption, markup)
 
 
 @app.post("/api/report")
@@ -332,10 +362,15 @@ def api_report(data: ReportIn, bg: BackgroundTasks):
     if not team:
         raise HTTPException(403, "Отправлять может только капитан зарегистрированной команды")
     note = " ".join(data.note.split()) if data.kind == "result" else data.note.strip()
+    if data.kind == "appeal":
+        target = captain.appeal_target(db.bracket_rows(), team["id"], datetime.now(timezone.utc))
+        if not target or target["id"] != data.match_id:
+            raise HTTPException(409, "Срок апелляции прошёл: её подают в течение 30 минут после результата "
+                                     "и до начала вашего следующего матча")
     res = db.report_put(tg_id, data.kind, data.match_id, data.my, data.op, note, len(shots))
     info = captain.match_info(db.bracket_rows(), data.match_id, team["id"])
     caption = report_caption(data.kind, team["team_name"], user.get("username"), info, data.my, data.op, note)
-    bg.add_task(send_report, caption, shots)
+    bg.add_task(send_report, caption, shots, report_buttons(data.kind, res["id"]))
     return {"ok": True, "replaced": res["replaced"]}
 
 
@@ -366,6 +401,38 @@ def bot_photo(tg_id: int, file_id: str, username: str | None, lang: str = "ru") 
     return tr(lang, "photo_ok" if sent else "photo_failed")
 
 
+CALLBACK_RE = re.compile(r"rep:([adr]):(\d{1,18})|tp:(\d{1,18}):(\d{1,18})")
+
+
+def bot_callback(cq: dict) -> dict:
+    """Кнопка в чате админов. Решает только админ, чей Telegram подтверждён 2FA в панели."""
+    def answer(text: str, alert: bool = False) -> dict:
+        return {"method": "answerCallbackQuery", "callback_query_id": cq.get("id"), "text": text[:190], "show_alert": alert}
+
+    m = CALLBACK_RE.fullmatch(cq.get("data") or "")
+    if not m:
+        return answer("Кнопка устарела")
+    actor = db.admin_by_tg(int((cq.get("from") or {}).get("id", 0)))
+    if not actor:
+        return answer("Решать из Telegram может только админ, который включил 2FA через этот Telegram (Профиль в панели).", True)
+    actions = getattr(globals().get("ADMIN_ROUTER"), "tg_actions", None)
+    if not actions:
+        return answer("Панель отключена на сервере", True)
+    try:
+        note = (actions["report"](int(m.group(2)), m.group(1), actor) if m.group(1)
+                else actions["tp"](int(m.group(3)), int(m.group(4)), actor))
+    except HTTPException as exc:
+        return answer(str(exc.detail), True)
+    except db.DbError as exc:
+        return answer(str(exc), True)
+    db.audit_add(actor["login"], "решение из Telegram", note)
+    msg = cq.get("message") or {}
+    if msg.get("message_id"):
+        notify.edit_text(BOT_TOKEN, msg["chat"]["id"], msg["message_id"],
+                         f"{msg.get('text') or ''}\n\n{note} — {actor['login']}")
+    return answer(note)
+
+
 def bot_lang(user: dict) -> str | None:
     """Язык, выбранный капитаном в приложении; для остальных — None (решит язык Telegram)."""
     team = db.team_by_tg(int(user["id"])) if user.get("id") else None
@@ -380,7 +447,7 @@ def store_rules_file(file: dict, caption: str) -> str | None:
     """Загружает файл в первый доступный чат админов и возвращает его file_id (остальным — пересылкой)."""
     file_id = None
     for chat in ADMIN_CHAT_IDS:
-        res = notify.send_file(BOT_TOKEN, chat, {"file_id": file_id, "photo": False} if file_id else file, caption)
+        res = notify.send_file(BOT_TOKEN, chat, {"file_id": file_id, "photo": file.get("photo")} if file_id else file, caption)
         if res and not file_id:
             file_id = res.get("file_id")
     return file_id
@@ -406,7 +473,10 @@ BOT_ACTIONS = {"checkin": _safe(bot_checkin, lambda tg, lang="ru": tr(lang, "ret
                "photo": _safe(bot_photo, lambda *a: tr(a[3] if len(a) > 3 else "ru", "retry_later")),
                "lang": _safe(bot_lang, None),
                "rules": _safe(bot_rules, None),
-               "rules_file": _safe(bot_rules_file, None)}
+               "rules_file": _safe(bot_rules_file, None),
+               "callback": _safe(bot_callback, lambda cq: {"method": "answerCallbackQuery",
+                                                            "callback_query_id": cq.get("id"),
+                                                            "text": "Не получилось, попробуйте ещё раз"})}
 
 
 @app.post("/api/check-sub")
@@ -519,7 +589,7 @@ def api_register(data: Registration, bg: BackgroundTasks):
 # ---------- Админка (по секретному адресу) ----------
 
 if ADMIN_PATH:
-    app.include_router(admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE,
+    ADMIN_ROUTER = admin.create_router(ADMIN_PATH, admins, sheets, mirror_all, COOKIE_SECURE,
                                            clear_public_caches,
                                            lambda ch: notify.bot_channel_problem(BOT_TOKEN, ch),
                                            lambda tg_id, text, markup=None: notify.send_text(BOT_TOKEN, tg_id, text, markup),
@@ -529,7 +599,8 @@ if ADMIN_PATH:
                                            lambda ch: notify.member_count(BOT_TOKEN, ch),
                                            lambda ch, png, caption: notify.upload_photo(BOT_TOKEN, ch, png, caption),
                                            lambda chat, file, caption: notify.send_file(BOT_TOKEN, chat, file, caption),
-                                           store_rules_file))
+                                           store_rules_file, scheduler.poke)
+    app.include_router(ADMIN_ROUTER)
 
 
 @app.post("/tg/webhook")

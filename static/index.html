@@ -196,6 +196,10 @@
   .podium { margin-top: 6px; font-weight: 700; font-size: 14px; white-space: pre-wrap; }
   .note { color: var(--muted); font-size: 13px; margin-top: 12px; text-align: left; white-space: pre-line; }
   .my-actions { display: grid; gap: 8px; margin-top: 14px; }
+  .countdown { font: 800 15px var(--display); color: var(--gold-hi); margin: 4px 0 8px; }
+  .copy-btn { margin: 2px 0 10px; }
+  .swap-info { color: var(--muted); font-size: 13px; text-align: center; }
+  .ghost-wide:disabled { opacity: .5; cursor: not-allowed; }
   .score-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: end; margin: 4px 0 16px; }
   .score-row .sep { font: 900 26px var(--display); color: var(--gold-hi); padding-bottom: 8px; }
   .stepper { display: flex; align-items: center; justify-content: center; gap: 8px; }
@@ -286,7 +290,8 @@
         <div class="my-card hidden" id="matchCard" aria-live="polite"></div>
         <ul id="mineList"></ul>
         <p class="note hidden" id="swapPending"></p>
-        <div class="my-actions"><button class="ghost-wide" type="button" id="swapBtn">Запросить замену игрока</button></div>
+        <div class="my-actions"><button class="ghost-wide" type="button" id="swapBtn">Запросить замену игрока</button>
+          <small class="swap-info hidden" id="swapInfo"></small></div>
       </div>
 
       <ol class="steps hidden" id="steps" aria-label="Условия участия">
@@ -525,6 +530,11 @@
       rep_need_score: "Счёт не может быть ничейным", rep_need_note: "Опишите проблему: хотя бы 10 символов",
       rep_sent_result: "Результат отправлен организаторам", rep_sent_appeal: "Апелляция отправлена организаторам",
       rep_replaced: "Предыдущая заявка по этому матчу заменена", rep_bad_image: "Не удалось открыть картинку", rep_remove: "Убрать скриншот",
+      cd_until: "До начала: {t}", cd_now: "Матч начинается!", cd_d: "{n} дн", cd_h: "{n} ч", cd_m: "{n} мин",
+      copy_code: "Скопировать код", copied: "Код лобби скопирован",
+      appeal_left: "⚖️ Подать апелляцию · осталось {t}", appeal_live: "⚖️ Подать апелляцию (матч идёт)",
+      swap_until: "Замены — до {t} (Ташкент)", swap_later: "Замены закрыты. Окно откроется перед стадией «{s}».",
+      swap_late: "Окно замен перед стадией «{s}» закрылось за 24 часа до её начала.", swap_finished: "Замены больше не нужны — команда завершила турнир.",
 
     },
     uz: {
@@ -595,6 +605,11 @@
       rep_need_score: "Hisob durang bo‘lishi mumkin emas", rep_need_note: "Muammoni yozing: kamida 10 belgi",
       rep_sent_result: "Natija tashkilotchilarga yuborildi", rep_sent_appeal: "Apellyatsiya tashkilotchilarga yuborildi",
       rep_replaced: "Bu o‘yin bo‘yicha avvalgi ariza almashtirildi", rep_bad_image: "Rasmni ochib bo‘lmadi", rep_remove: "Skrinshotni olib tashlash",
+      cd_until: "Boshlanishiga: {t}", cd_now: "O‘yin boshlanmoqda!", cd_d: "{n} kun", cd_h: "{n} soat", cd_m: "{n} daq",
+      copy_code: "Kodni nusxalash", copied: "Lobbi kodi nusxalandi",
+      appeal_left: "⚖️ Apellyatsiya berish · {t} qoldi", appeal_live: "⚖️ Apellyatsiya berish (o‘yin ketmoqda)",
+      swap_until: "Almashtirish — {t} gacha (Toshkent)", swap_later: "Almashtirish yopiq. Oyna «{s}» bosqichi oldidan ochiladi.",
+      swap_late: "«{s}» bosqichi oldidan almashtirish oynasi bosqich boshlanishidan 24 soat oldin yopildi.", swap_finished: "Almashtirish endi kerak emas — jamoa turnirni yakunladi.",
 
     },
   };
@@ -834,7 +849,14 @@
     if (m.status === "upcoming") {
       add("p", "vs", T("vs", { o: m.opponent }));
       add("p", null, m.starts ? T("starts", { t: whenText(m.starts) }) : T("no_time"));
-      if (m.lobby) { add("small", null, T("lobby")); add("p", "lobby", m.lobby); if (m.referee) add("small", null, T("referee", { r: m.referee })); }
+      if (m.starts_iso) { const cd = add("p", "countdown", ""); cd.dataset.at = m.starts_iso; }
+      if (m.lobby) {
+        add("small", null, T("lobby")); add("p", "lobby", m.lobby);
+        const cp = document.createElement("button"); cp.type = "button"; cp.className = "step-btn copy-btn"; cp.textContent = T("copy_code");
+        cp.addEventListener("click", () => copyText(m.lobby));
+        card.appendChild(cp);
+        if (m.referee) add("small", null, T("referee", { r: m.referee }));
+      }
       else add("small", null, T("lobby_later"));
       add("small", null, T("after_match"));
     } else if (m.status === "waiting") {
@@ -851,9 +873,42 @@
     const acts = document.createElement("div"); acts.className = "my-actions";
     const actBtn = (label, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = label; b.addEventListener("click", fn); acts.appendChild(b); return b; };
     if (m.status === "upcoming" && m.opponent) actBtn(T("rep_result_btn"), "step-btn", () => openReport("result", { id: m.id, no: m.no, opponent: m.opponent }));
-    const target = m.last || (m.status === "upcoming" && m.opponent ? { id: m.id, no: m.no, opponent: m.opponent } : null);
-    if (target) actBtn(T("rep_appeal_btn"), "ghost-wide", () => openReport("appeal", target));
+    const target = m.appeal;
+    if (target) {
+      const ab = actBtn(target.until ? T("appeal_left", { t: "…" }) : T("appeal_live"), "ghost-wide", () => openReport("appeal", target));
+      if (target.until) { ab.dataset.appealUntil = target.until; }
+    }
     if (acts.children.length) card.appendChild(acts);
+    tickTimers();
+  }
+  // --- таймеры: отсчёт до матча и срок апелляции ---
+  function fmtLeft(ms) {
+    const mins = Math.ceil(ms / 60000);
+    if (mins >= 1440) return `${T("cd_d", { n: Math.floor(mins / 1440) })} ${T("cd_h", { n: Math.floor(mins % 1440 / 60) })}`;
+    if (mins >= 60) return `${T("cd_h", { n: Math.floor(mins / 60) })} ${T("cd_m", { n: mins % 60 })}`;
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function tickTimers() {
+    const now = Date.now();
+    document.querySelectorAll("#matchCard .countdown").forEach((e) => {
+      const left = Date.parse(e.dataset.at) - now;
+      e.textContent = left > 0 ? T("cd_until", { t: fmtLeft(left) }) : T("cd_now");
+    });
+    document.querySelectorAll("#matchCard [data-appeal-until]").forEach((b) => {
+      const left = Date.parse(b.dataset.appealUntil) - now;
+      if (left <= 0) b.remove(); else b.textContent = T("appeal_left", { t: fmtLeft(left) });
+    });
+  }
+  setInterval(tickTimers, 1000);
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); }
+    catch (_) {
+      const ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", "");
+      ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch (__) {} ta.remove();
+    }
+    haptic("success"); toast(T("copied"), true);
   }
   function renderCheckin(c) {
     const card = $("checkinCard"); card.classList.toggle("hidden", !c?.open && !c?.done);
@@ -886,6 +941,11 @@
     $("swapPending").classList.toggle("hidden", !t.request);
     $("swapPending").textContent = t.request ? T("req_pending", { c: t.request.created, note: t.request.note }) : "";
     $("swapBtn").textContent = t.request ? T("swap_edit") : T("swap_btn");
+    const sw = t.swap || { open: true };
+    $("swapBtn").disabled = !sw.open;
+    $("swapInfo").textContent = !sw.open ? T("swap_" + (sw.reason || "finished"), { s: roundName(sw.stage || "") })
+      : sw.until_text ? T("swap_until", { t: whenText(sw.until_text) }) : "";
+    $("swapInfo").classList.toggle("hidden", !$("swapInfo").textContent);
   }
 
   async function postJson(url, body) {

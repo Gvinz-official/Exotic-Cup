@@ -191,6 +191,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "ru": "🏁 {head} — итог\n{vs}\n\nДальше проходит: {winner}.\nРезультат отражён в сетке турнира.",
         "uz": "🏁 {head} — natija\n{vs}\n\nKeyingi bosqichga chiqdi: {winner}.\nNatija turnir jadvalida aks etdi.",
     },
+    "n_opponent": {
+        "ru": "⚔️ Соперник определился! {head}\n{vs}\n\nВремя матча назначат организаторы — бот пришлёт его сюда.",
+        "uz": "⚔️ Raqib aniqlandi! {head}\n{vs}\n\nO‘yin vaqtini tashkilotchilar belgilaydi — bot uni shu yerga yuboradi.",
+    },
     "n_cancel": {
         "ru": "↩️ {head}: результат отменён организаторами.\n{vs}\n\nИтог будет объявлен заново.",
         "uz": "↩️ {head}: natija tashkilotchilar tomonidan bekor qilindi.\n{vs}\n\nNatija qayta e’lon qilinadi.",

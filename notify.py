@@ -16,10 +16,13 @@ def parse_chat_ids(raw: str | None) -> list[str]:
     return ids
 
 
-def send(bot_token: str, chat_ids: list[str], text: str) -> None:
+def send(bot_token: str, chat_ids: list[str], text: str, markup: dict | None = None) -> None:
     for chat_id in chat_ids:
         try:
-            body = json.dumps({"chat_id": chat_id, "text": text}).encode()
+            msg = {"chat_id": chat_id, "text": text}
+            if markup:
+                msg["reply_markup"] = markup
+            body = json.dumps(msg).encode()
             req = urllib.request.Request(f"https://api.telegram.org/bot{bot_token}/sendMessage", body,
                                          {"Content-Type": "application/json"})
             urllib.request.urlopen(req, timeout=10)
@@ -226,3 +229,22 @@ def send_file(bot_token: str, chat_id, file: dict, caption: str = "") -> dict | 
     msg = res["result"]
     fid = msg["photo"][-1]["file_id"] if msg.get("photo") else (msg.get("document") or msg.get("video") or {}).get("file_id")
     return {"message_id": msg["message_id"], "file_id": fid}
+
+
+def edit_text(bot_token: str, chat_id, message_id: int, text: str) -> bool:
+    """Заменить текст сообщения бота и убрать кнопки (после решения из Telegram)."""
+    return _api(bot_token, "editMessageText",
+                {"chat_id": chat_id, "message_id": message_id, "text": text[:4096],
+                 "reply_markup": {"inline_keyboard": []}}) is not None
+
+
+def _api(bot_token: str, method: str, payload: dict):
+    req = urllib.request.Request(f"https://api.telegram.org/bot{bot_token}/{method}", json.dumps(payload).encode(),
+                                 {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            res = json.loads(resp.read())
+    except Exception as exc:
+        log.warning("Telegram %s: %s", method, type(exc).__name__)
+        return None
+    return res.get("result") if res.get("ok") else None

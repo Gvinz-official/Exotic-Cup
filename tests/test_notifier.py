@@ -235,10 +235,10 @@ def test_admin_alert_items_lobby_and_late():
     start = NOW + timedelta(hours=1)
     items = alert_items([arow(starts_at=start)], NOW)
     assert [(i.kind, i.due) for i in items] == [("nolobby", start - timedelta(minutes=15)), ("late", start + timedelta(minutes=30))]
-    assert [i.kind for i in alert_items([arow(starts_at=start, lobby_code="X")], NOW)] == ["late"]
-    assert alert_items([arow(starts_at=start, lobby_code="X", alert_late="fp1")], NOW) == []
+    assert [i.kind for i in alert_items([arow(starts_at=start, lobby_code="X", alert_tp="fp1")], NOW)] == ["late"]
+    assert alert_items([arow(starts_at=start, lobby_code="X", alert_late="fp1", alert_tp="fp1")], NOW) == []
     # перенос матча: другой отпечаток — напоминание снова в силе
-    assert [i.kind for i in alert_items([arow(starts_at=start, lobby_code="X", alert_late="old")], NOW)] == ["late"]
+    assert [i.kind for i in alert_items([arow(starts_at=start, lobby_code="X", alert_late="old", alert_tp="fp1")], NOW)] == ["late"]
     # матч уже начался без лобби: про лобби не пишем, остаётся «нет результата»
     assert [i.kind for i in alert_items([arow(starts_at=NOW - timedelta(minutes=5))], NOW)] == ["late"]
 
@@ -255,9 +255,9 @@ def test_notifier_sends_admin_alerts_once_and_marks():
         def admin_alert_mark(self, match_id, kind, fp):
             self.amarks.append((match_id, kind, fp))
 
-    store = AStore([arow(starts_at=NOW - timedelta(minutes=40), lobby_code="X")])
+    store = AStore([arow(starts_at=NOW - timedelta(minutes=40), lobby_code="X", alert_tp="fp1")])
     told = []
-    n = Notifier(store, lambda *a: True, clock=lambda: NOW, admin_send=told.append)
+    n = Notifier(store, lambda *a: True, clock=lambda: NOW, admin_send=lambda text, markup=None: told.append(text))
     n.process()
     assert store.amarks == [(9, "late", "fp1")] and "Матч #4" in told[0] and "Alpha vs Beta" in told[0]
     n.process()
@@ -299,3 +299,47 @@ def test_each_captain_gets_own_language():
     Notifier(store, lambda chat, text: sent.append((chat, text)) or True, clock=lambda: NOW).process()
     by_chat = dict(sent)
     assert "Lobbi ochildi" in by_chat[111] and "Лобби открыто" in by_chat[222]
+
+
+
+def test_tp_alert_ten_minutes_after_start_with_buttons():
+    from notifier import alert_items, alert_markup, render_alert
+    start = NOW - timedelta(minutes=2)
+    r = arow(starts_at=start, lobby_code="X", team_a=5, team_b=6, alert_late="fp1")
+    items = alert_items([r], NOW)
+    assert [(i.kind, i.due) for i in items] == [("tp", start + timedelta(minutes=10))]
+    assert alert_items([arow(starts_at=start, alert_late="fp1")], NOW) == [], "no lobby — no tp question"
+    text = render_alert("tp", r)
+    assert "10 минут" in text and "Alpha vs Beta" in text
+    kb = alert_markup("tp", r)["inline_keyboard"]
+    assert kb[0][0]["callback_data"] == "tp:9:5" and "Alpha" in kb[0][0]["text"]
+    assert kb[1][0]["callback_data"] == "tp:9:6" and "Beta" in kb[1][0]["text"]
+    assert alert_markup("late", r) is None
+
+
+def test_opponent_known_message_and_skip_when_time_already_set():
+    from notifier import due_items, render
+    r = row(fp_opponent="1:2", opponent_sent=None)
+    assert [i.kind for i in due_items([r], NOW)] == ["opponent"]
+    assert [i.kind for i in due_items([{**r, "starts_at": NOW + timedelta(hours=3), "time_sent": "ok",
+                                         "reminder_sent": "ok"}], NOW)] == ["opponent_skip"]
+    assert due_items([{**r, "opponent_sent": "1:2"}], NOW) == []
+    assert due_items([{**r, "winner_name": "Beta", "result_sent": "ok"}], NOW) == []
+    text = render("opponent", r)
+    assert "Соперник определился" in text and "<b>Alpha</b> vs Beta" in text
+    assert "Raqib aniqlandi" in render("opponent", r, "uz")
+
+
+def test_notifier_marks_opponent_with_fingerprint():
+    sent, marks = [], []
+
+    class S(FakeStore):
+        def notify_mark(self, match_id, kind, status, fp):
+            marks.append((kind, status, fp)); self.marks.append((match_id, kind, status))
+
+    Notifier(S([row(fp_opponent="1:2", opponent_sent=None)]), lambda c, t: sent.append(c) or True, clock=lambda: NOW).process()
+    assert sent == [111, 222] and marks == [("opponent", "ok", "1:2")]
+    marks.clear()
+    Notifier(S([row(fp_opponent="1:2", opponent_sent=None, starts_at=NOW + timedelta(hours=2))]), lambda c, t: True,
+             clock=lambda: NOW).process()
+    assert ("opponent", "skip", "1:2") in marks
