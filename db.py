@@ -403,3 +403,11 @@ def sched_next():
 
 def get_captain_group() -> str:
     return _call("SELECT get_captain_group() AS v")[0]["v"] or ""
+
+
+def team_group_mark(team_id: int, mark: str | None) -> None:
+    _call("SELECT team_group_mark(%s, %s)", (team_id, mark))
+
+
+def group_marks() -> dict:
+    return {r["team_id"]: r["mark"] for r in _call("SELECT * FROM group_marks()")}

@@ -109,6 +109,10 @@ class SchedPostIn(BaseModel):
     post_at: str = Field(max_length=32)
 
 
+class GroupMarkIn(BaseModel):
+    mark: Literal["in", "out"] | None = None
+
+
 class GroupIn(BaseModel):
     chat: str = Field(default="", max_length=64)
 
@@ -1032,10 +1036,21 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         if not group or group_cache["group"] != group["id"]:
             group_cache.update(group=group and group["id"], at=None, results={})
         res = group_cache["results"]
+        marks = db.group_marks()
+        # итог для счётчика: ручная отметка важнее проверки
+        final = {**{k: v["in"] for k, v in res.items()}, **{k: m == "in" for k, m in marks.items()}}
         return {"group": group, "checked_at": fmt_time(group_cache["at"]) if group_cache["at"] else None,
-                "results": {str(k): v for k, v in res.items()},
-                "counts": {"in": sum(1 for v in res.values() if v["in"]), "out": sum(1 for v in res.values() if v["in"] is False),
-                           "unknown": sum(1 for v in res.values() if v["in"] is None)}}
+                "results": {str(k): v for k, v in res.items()}, "marks": {str(k): m for k, m in marks.items()},
+                "counts": {"in": sum(1 for v in final.values() if v), "out": sum(1 for v in final.values() if v is False),
+                           "unknown": sum(1 for v in final.values() if v is None)}}
+
+    @r.post(base + "/api/teams/{team_id}/group-mark")
+    def group_mark(data: GroupMarkIn, team_id: int = Path(ge=1, le=2**62), admin: dict = Depends(me)):
+        db.team_group_mark(team_id, data.mark)
+        name = next((t["team_name"] for t in db.list_teams() if t["id"] == team_id), f"#{team_id}")
+        db.audit_add(admin["login"], "отметка группы капитанов",
+                     f"{name}: " + {"in": "в группе (вручную)", "out": "нет в группе (вручную)", None: "сброшена"}[data.mark])
+        return _group_view()
 
     @r.get(base + "/api/captain-group")
     def group_view(admin: dict = Depends(me)):

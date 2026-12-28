@@ -1502,3 +1502,25 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION get_captain_group() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION get_captain_group() TO exotic_app;
+
+-- Ручная отметка админа «капитан в группе / нет» (важнее автоматической проверки)
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS group_mark text CHECK (group_mark IN ('in', 'out'));
+
+CREATE OR REPLACE FUNCTION team_group_mark(p_team bigint, p_mark text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+    IF p_mark IS NOT NULL AND p_mark NOT IN ('in', 'out') THEN
+        RAISE EXCEPTION 'Отметка: в группе или нет' USING ERRCODE = 'EC004';
+    END IF;
+    UPDATE teams SET group_mark = p_mark WHERE id = p_team;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Команда не найдена' USING ERRCODE = 'EC005';
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION group_marks() RETURNS TABLE (team_id bigint, mark text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT t.id, t.group_mark FROM teams t WHERE t.group_mark IS NOT NULL;
+$$;
+REVOKE ALL ON FUNCTION team_group_mark(bigint, text), group_marks() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION team_group_mark(bigint, text), group_marks() TO exotic_app;

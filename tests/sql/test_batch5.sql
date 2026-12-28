@@ -101,3 +101,23 @@ DO $$ BEGIN
   ASSERT NOT has_function_privilege('public', 'get_captain_group()', 'EXECUTE'), 'public cannot';
   PERFORM set_setting('captain_group', '');
 END $$;
+
+-- ручная отметка «в группе / нет»
+DO $$
+DECLARE tid bigint;
+BEGIN
+  PERFORM register_team('GrpT', 'Captain', '@cap_grp', '{"main":[]}', 661001, NULL);
+  tid := (SELECT id FROM teams WHERE tg_id = 661001);
+  ASSERT NOT EXISTS (SELECT 1 FROM group_marks()), 'no marks';
+  PERFORM team_group_mark(tid, 'in');
+  ASSERT (SELECT mark FROM group_marks() WHERE team_id = tid) = 'in', 'marked in';
+  PERFORM team_group_mark(tid, 'out');
+  ASSERT (SELECT mark FROM group_marks() WHERE team_id = tid) = 'out', 'marked out';
+  PERFORM team_group_mark(tid, NULL);
+  ASSERT NOT EXISTS (SELECT 1 FROM group_marks() WHERE team_id = tid), 'mark cleared';
+  PERFORM pg_temp.expect_err(format('SELECT team_group_mark(%s, %L)', tid, 'maybe'), 'EC004');
+  PERFORM pg_temp.expect_err('SELECT team_group_mark(999999, ''in'')', 'EC005');
+  ASSERT has_function_privilege('exotic_app', 'team_group_mark(bigint,text)', 'EXECUTE'), 'app can mark';
+  ASSERT NOT has_function_privilege('public', 'group_marks()', 'EXECUTE'), 'public cannot';
+  DELETE FROM teams WHERE id = tid;
+END $$;

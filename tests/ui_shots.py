@@ -104,6 +104,14 @@ def handler(route, request):
         if path.endswith("/accept"):
             return route.fulfill(json={"reports": [], "bracket": {"state": "locked", "champion": None, "rounds": []}})
         return route.fulfill(json=[])
+    if path.endswith("/group-mark"):
+        body = json.loads(request.post_data)
+        POSTS.append((path, body))
+        tid = path.split("/")[-2]
+        g = STATE["grp"]; g.setdefault("marks", {})
+        if body["mark"]: g["marks"][tid] = body["mark"]
+        else: g["marks"].pop(tid, None)
+        return route.fulfill(json=g)
     if path == "/panel-test/api/captain-group":
         return route.fulfill(json=STATE.get("grp", {"group": {"id": "-1001", "title": "Captains Exotic Cup Winter Edition"},
                                                     "checked_at": None, "results": {}, "counts": {}}))
@@ -548,11 +556,31 @@ with sync_playwright() as pw:
     assert "Captains Exotic Cup Winter Edition" in pg.inner_text("#grpStatus") and "Ещё не проверяли" in pg.inner_text("#grpCounts")
     pg.click("#grpCheck"); pg.wait_for_timeout(400)
     assert POSTS[-1] == ("/panel-test/api/captain-group/check", None)
-    assert pg.inner_text("#rows").count("✓ в группе") == len(TEAMS) - 1 and pg.inner_text("#rows").count("✗ нет в группе") == 1
+    assert len(pg.query_selector_all("#rows .grp-badge.in")) == len(TEAMS) - 1 and len(pg.query_selector_all("#rows .grp-badge.out")) == 1
     assert "в группе %d, нет 1" % (len(TEAMS) - 1) in pg.inner_text("#grpCounts")
     pg.click('#tFilters [data-f="nogroup"]'); pg.wait_for_timeout(150)
     assert len(pg.query_selector_all("#rows .grp-badge")) == 1 and TEAMS[1]["team_name"] in pg.inner_text("#rows")
     pg.screenshot(path=OUT / "7h-captain-group.png", full_page=True)
+    pg.click('#tFilters [data-f="all"]'); pg.wait_for_timeout(150)
+    # «подал не капитан»: связь — чужой @ник
+    cases = pg.evaluate("""() => [
+      contactMismatch({contact: "@Suy0n", tg_username: "Texis_s"}),
+      contactMismatch({contact: "@suy0n", tg_username: "Suy0n"}),
+      contactMismatch({contact: "https://t.me/Suy0n", tg_username: null}),
+      contactMismatch({contact: "+998 90 123 45 67", tg_username: "Texis_s"}),
+      contactMismatch({contact: "@x", tg_username: null})]""")
+    assert cases == ["Suy0n", None, "Suy0n", None, None], cases
+    # ручная отметка: капитан «нет в группе» → отметили «в группе»
+    out_row = [r for r in pg.query_selector_all("#rows > tr") if "✗ нет в группе" in r.inner_text()][0]
+    out_row.query_selector('.grp-marks .mini-btn:text-is("✓ в группе")').click(); pg.wait_for_timeout(300)
+    assert POSTS[-1] == ("/panel-test/api/teams/%d/group-mark" % TEAMS[1]["id"], {"mark": "in"}), POSTS[-1]
+    assert not pg.query_selector_all("#rows .grp-badge.out") and "✓ в группе · вручную" in pg.inner_text("#rows")
+    pg.screenshot(path=OUT / "7i-group-manual.png", full_page=True)
+    pg.click('#rows .grp-marks .mini-btn:text-is("сбросить")'); pg.wait_for_timeout(300)
+    assert POSTS[-1][1] == {"mark": None} and len(pg.query_selector_all("#rows .grp-badge.out")) == 1
+    assert "подал не капитан" not in pg.inner_text("#rows")
+    pg.click('#tFilters [data-f="notcap"]'); pg.wait_for_timeout(150)
+    assert "Ничего не найдено" in pg.inner_text("#rows")
     pg.click('#tFilters [data-f="all"]'); pg.wait_for_timeout(150)
     rows_all = len(pg.query_selector_all("#rows tr.team-row")) or len(pg.query_selector_all("#rows > tr"))
     pg.click('#tFilters [data-f="nocheck"]'); pg.wait_for_timeout(150)
