@@ -1,6 +1,7 @@
 """HTTP-маршруты админки. Монтируются под секретным ADMIN_PATH, cookie живут только на этом пути."""
 import csv
 import io
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal, NoReturn
 
@@ -18,6 +19,7 @@ from announce import DEFAULT_PRIZES, channel_summary, parse_post_ref, podium_pos
 from archive import archive_view, build_archive, champion_nicks
 from bracket_image import decode_png
 from uploads import decode_file
+from groupcheck import check_members, parse_group
 from tz import TASHKENT, fmt_time, parse_local
 from settings_rules import normalize_channel, normalize_youtube
 from tz import parse_local
@@ -107,6 +109,10 @@ class SchedPostIn(BaseModel):
     post_at: str = Field(max_length=32)
 
 
+class GroupIn(BaseModel):
+    chat: str = Field(default="", max_length=64)
+
+
 class ReportCloseIn(BaseModel):
     status: Literal["done", "rejected"]
     reply: str = Field(default="", max_length=500)
@@ -186,7 +192,8 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
                   post_problem=lambda channel: None, member_count=lambda channel: None,
                   channel_photo=lambda channel, data, caption: None,
                   send_file=lambda chat, file, caption: None,
-                  store_file=lambda file, caption: None, sched_poke=lambda: None) -> APIRouter:
+                  store_file=lambda file, caption: None, sched_poke=lambda: None,
+                  member_status=lambda chat, user: None, chat_info=lambda chat: None) -> APIRouter:
     r = APIRouter()
 
     def set_cookie(resp: Response, name: str, value: str, ttl: int) -> None:
@@ -1016,6 +1023,57 @@ def create_router(base: str, svc: AdminService, sheets, mirror_all, cookie_secur
         db.audit_add(admin["login"], "отменил отложенный пост", f"#{post_id}")
         sched_poke()
         return _sched_view()
+
+    # ---------- группа капитанов: кто вступил ----------
+    group_cache: dict = {"group": None, "at": None, "results": {}}
+
+    def _group_view() -> dict:
+        group = parse_group(db.get_captain_group())
+        if not group or group_cache["group"] != group["id"]:
+            group_cache.update(group=group and group["id"], at=None, results={})
+        res = group_cache["results"]
+        return {"group": group, "checked_at": fmt_time(group_cache["at"]) if group_cache["at"] else None,
+                "results": {str(k): v for k, v in res.items()},
+                "counts": {"in": sum(1 for v in res.values() if v["in"]), "out": sum(1 for v in res.values() if v["in"] is False),
+                           "unknown": sum(1 for v in res.values() if v["in"] is None)}}
+
+    @r.get(base + "/api/captain-group")
+    def group_view(admin: dict = Depends(me)):
+        return _group_view()
+
+    @r.post(base + "/api/captain-group")
+    def group_save(data: GroupIn, admin: dict = Depends(manager)):
+        chat = data.chat.strip()
+        if not chat:
+            db.set_setting("captain_group", "")
+            db.audit_add(admin["login"], "группа капитанов", "отвязана")
+            return _group_view()
+        if not re.fullmatch(r"-?\d{5,20}|@[A-Za-z0-9_]{5,32}", chat):
+            raise HTTPException(422, "Укажите ID группы (например -1001234567890) или @username")
+        info = chat_info(chat)
+        if not info or info.get("type") not in ("group", "supergroup"):
+            raise HTTPException(422, "Бот не видит эту группу. Добавьте бота в группу или напишите там /bind")
+        db.set_setting("captain_group", f"{info['id']}|{info['title'].replace('|', '/')[:120]}")
+        db.audit_add(admin["login"], "группа капитанов", info["title"])
+        return _group_view()
+
+    @r.post(base + "/api/captain-group/check")
+    def group_check(admin: dict = Depends(me)):
+        """Спрашиваем Telegram про каждого капитана. В группу ничего не отправляется."""
+        group = parse_group(db.get_captain_group())
+        if not group:
+            raise HTTPException(409, "Сначала привяжите группу капитанов")
+        teams_all = db.list_teams()
+        if not teams_all:
+            raise HTTPException(409, "Пока нет ни одной команды")
+        results = check_members(teams_all, lambda tg: member_status(group["id"], tg))
+        if all(v["in"] is None for v in results.values()):
+            raise HTTPException(502, "Telegram не показывает участников. Сделайте бота администратором группы капитанов")
+        group_cache.update(group=group["id"], at=datetime.now(timezone.utc), results=results)
+        view = _group_view()
+        db.audit_add(admin["login"], "проверил группу капитанов",
+                     f"в группе {view['counts']['in']}, нет {view['counts']['out']}")
+        return view
 
     # ---------- файл регламента ----------
 

@@ -104,6 +104,16 @@ def handler(route, request):
         if path.endswith("/accept"):
             return route.fulfill(json={"reports": [], "bracket": {"state": "locked", "champion": None, "rounds": []}})
         return route.fulfill(json=[])
+    if path == "/panel-test/api/captain-group":
+        return route.fulfill(json=STATE.get("grp", {"group": {"id": "-1001", "title": "Captains Exotic Cup Winter Edition"},
+                                                    "checked_at": None, "results": {}, "counts": {}}))
+    if path == "/panel-test/api/captain-group/check":
+        POSTS.append((path, None))
+        ids = [t["id"] for t in TEAMS]
+        STATE["grp"] = {"group": {"id": "-1001", "title": "Captains Exotic Cup Winter Edition"}, "checked_at": "28 декабря, 18:30",
+                        "results": {str(i): {"in": n != 1, "status": "member" if n != 1 else "left"} for n, i in enumerate(ids)},
+                        "counts": {"in": len(ids) - 1, "out": 1, "unknown": 0}}
+        return route.fulfill(json=STATE["grp"])
     if path.startswith("/panel-test/api/channel/schedule"):
         sched = STATE.setdefault("sched", [])
         if request.method == "POST":
@@ -535,6 +545,15 @@ with sync_playwright() as pw:
     pg.click('[data-tab="teams"]')
     pg.wait_for_timeout(400)
     pg.screenshot(path=OUT / "7-admin.png", full_page=True)
+    assert "Captains Exotic Cup Winter Edition" in pg.inner_text("#grpStatus") and "Ещё не проверяли" in pg.inner_text("#grpCounts")
+    pg.click("#grpCheck"); pg.wait_for_timeout(400)
+    assert POSTS[-1] == ("/panel-test/api/captain-group/check", None)
+    assert pg.inner_text("#rows").count("✓ в группе") == len(TEAMS) - 1 and pg.inner_text("#rows").count("✗ нет в группе") == 1
+    assert "в группе %d, нет 1" % (len(TEAMS) - 1) in pg.inner_text("#grpCounts")
+    pg.click('#tFilters [data-f="nogroup"]'); pg.wait_for_timeout(150)
+    assert len(pg.query_selector_all("#rows .grp-badge")) == 1 and TEAMS[1]["team_name"] in pg.inner_text("#rows")
+    pg.screenshot(path=OUT / "7h-captain-group.png", full_page=True)
+    pg.click('#tFilters [data-f="all"]'); pg.wait_for_timeout(150)
     rows_all = len(pg.query_selector_all("#rows tr.team-row")) or len(pg.query_selector_all("#rows > tr"))
     pg.click('#tFilters [data-f="nocheck"]'); pg.wait_for_timeout(150)
     assert "Dawn Breakers" not in pg.inner_text("#rows") and "<script>alert(1)</script>" in pg.inner_text("#rows"), "filter: not checked in"

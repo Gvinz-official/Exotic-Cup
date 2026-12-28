@@ -157,6 +157,13 @@
   .sched-row .what { flex: 1; min-width: 0; }
   .sched-row .what span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sched-row small { color: var(--muted); }
+  .grp-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .grp-setup { margin-top: 14px; }
+  .grp-setup summary { cursor: pointer; color: var(--gold-hi); font-weight: 700; }
+  .grp-badge { display: inline-block; margin-top: 4px; font: 800 11.5px var(--body); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .grp-badge.in { background: rgba(80,210,140,.16); color: #8FF0B8; }
+  .grp-badge.out { background: rgba(255,110,130,.18); color: #FFB3C0; }
+  .grp-badge.unk { background: rgba(160,170,200,.16); color: var(--muted); }
   .attach { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .attach-btn { cursor: pointer; }
   .attach input:focus-visible + .attach-name, .attach-btn:focus-within { outline: 2px solid var(--gold-hi); }
@@ -373,6 +380,23 @@
       <h2 class="gold-text">Запросы замены</h2>
       <div id="reqList"></div>
     </section>
+    <section class="frame" id="grpBox">
+      <h2 class="gold-text">Группа капитанов</h2>
+      <p id="grpStatus" style="margin:0 0 10px">—</p>
+      <div class="grp-row">
+        <button class="btn" type="button" id="grpCheck">Проверить, кто в группе</button>
+        <span class="note" id="grpCounts" style="margin:0"></span>
+      </div>
+      <details class="mgr-only grp-setup" id="grpSetup">
+        <summary>Привязать или сменить группу</summary>
+        <p class="note">Проще всего: со своего Telegram (с включённой 2FA в профиле) напишите в группе <b>/bind</b>. Бот молча запомнит группу, удалит команду, если может, и сообщит в чат админов. В саму группу бот ничего не пишет. Можно и вручную — ID группы вида -100…</p>
+        <form id="grpForm" class="inline">
+          <div><label for="grpId">ID группы</label><input id="grpId" maxlength="64" autocomplete="off" placeholder="-1001234567890"></div>
+          <button class="btn ghost" type="submit">Сохранить</button>
+        </form>
+        <p class="note">Чтобы бот видел участников, сделайте его администратором группы (права можно не давать никакие).</p>
+      </details>
+    </section>
     <section class="frame">
       <div class="tools">
         <input id="q" type="search" placeholder="Поиск по команде, капитану, нику или ID" aria-label="Поиск">
@@ -385,6 +409,7 @@
         <button type="button" class="fchip" data-f="note">С заметкой</button>
         <button type="button" class="fchip" data-f="request">Запрос замены</button>
         <button type="button" class="fchip" data-f="dup">Двойной игрок</button>
+        <button type="button" class="fchip" data-f="nogroup">Нет в группе</button>
       </div>
       <table id="teamsTable">
         <thead><tr><th>№</th><th>Команда</th><th>Состав</th><th>Telegram</th><th></th></tr></thead>
@@ -727,7 +752,9 @@
     note: (t) => !!t.note,
     request: (t) => requestIds.has(t.id),
     dup: (t) => dupIds.has(t.id),
+    nogroup: (t) => grpResults[t.id] && grpResults[t.id].in === false,
   };
+  let grpResults = {};
   function renderTeams() {
     const q = $("q").value.trim().toLowerCase();
     const list = teams.filter((t) => FILTERS[teamFilter](t) &&
@@ -751,6 +778,9 @@
       (t.players?.subs || []).forEach((p, i) => pline(`Запас ${i + 1}`, p));
       roster.appendChild(box); tr.appendChild(roster);
       const tg = el("td"); tg.append(el("div", "sens", t.tg_username ? "@" + t.tg_username : "—"), el("small", "sens", String(t.tg_id)));
+      const gr = grpResults[t.id];
+      if (gr) tg.append(el("span", "grp-badge " + (gr.in ? "in" : gr.in === false ? "out" : "unk"),
+                           gr.in ? "✓ в группе" : gr.in === false ? "✗ нет в группе" : "? не проверить"));
       if (checkinOpen || t.checked_in) tg.append(el("div", "chk" + (t.checked_in ? "" : " no"), t.checked_in ? `✓ на месте с ${t.checked_in}` : "не отметились"));
       tr.appendChild(tg);
       const act = el("td", "act");
@@ -815,7 +845,33 @@
     $("ciStart").textContent = open || done ? "Открыть заново" : "Открыть чек-ин";
     $("ciStop").classList.toggle("hidden", !open);
   }
+  // ---------- группа капитанов ----------
+  function renderGroup(v) {
+    const g = v.group;
+    grpResults = {};
+    Object.entries(v.results || {}).forEach(([id, r]) => { grpResults[Number(id)] = r; });
+    $("grpStatus").className = g ? "" : "note";
+    $("grpStatus").textContent = g ? `👥 ${g.title || "Группа"} · ID ${g.id}` : "Группа не привязана — напишите /bind в группе капитанов или укажите ID ниже.";
+    $("grpCheck").disabled = !g;
+    const c = v.counts || {};
+    $("grpCounts").textContent = v.checked_at
+      ? `Проверено ${v.checked_at}: в группе ${c.in}, нет ${c.out}${c.unknown ? `, не удалось проверить ${c.unknown}` : ""}` : (g ? "Ещё не проверяли" : "");
+    if (!g) $("grpSetup").open = true;
+    if (teams.length) renderTeams();
+  }
+  async function loadGroup() { try { renderGroup(await api("/captain-group")); } catch (e) { /* блок необязателен */ } }
+  $("grpCheck").addEventListener("click", async () => {
+    const b = $("grpCheck"); b.disabled = true; const label = b.textContent; b.textContent = "Проверяем…";
+    try { const v = await send("/captain-group/check", "POST"); renderGroup(v); toast(`В группе ${v.counts.in} из ${v.counts.in + v.counts.out + v.counts.unknown}`, true); }
+    catch (e) { toast(e.message); } finally { b.textContent = label; b.disabled = false; }
+  });
+  bindForm("grpForm", async () => {
+    renderGroup(await send("/captain-group", "POST", { chat: $("grpId").value.trim() }));
+    $("grpId").value = ""; toast("Группа сохранена", true);
+  });
+
   async function loadTeams() {
+    loadGroup();
     try {
       const j = await api("/teams");
       teams = j.teams;

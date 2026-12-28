@@ -239,3 +239,33 @@ def edit_text(bot_token: str, chat_id, message_id: int, text: str) -> bool:
         log.warning("Не удалось обновить сообщение %s: %s", message_id, res.get("description"))
     return bool(res.get("ok"))
 
+
+
+def member_status(bot_token: str, chat_id, user_id: int) -> str | None:
+    """Статус пользователя в группе: member/administrator/creator/left/kicked/restricted(+ — состоит).
+    'left' и для тех, кто ни разу не заходил. None — Telegram не ответил или у бота нет доступа к группе."""
+    res = _api(bot_token, "getChatMember", {"chat_id": chat_id, "user_id": user_id})
+    if not res.get("ok"):
+        desc = str(res.get("description", ""))
+        if "PARTICIPANT_ID_INVALID" in desc or "user not found" in desc.lower():
+            return "left"
+        log.warning("Проверка участника группы недоступна: %s", desc)
+        return None
+    m = res["result"]
+    if m.get("status") == "restricted":
+        return "restricted+" if m.get("is_member") else "restricted"
+    return m.get("status")
+
+
+def chat_info(bot_token: str, chat_id) -> dict | None:
+    """Название и тип чата; None, если бот в нём не состоит."""
+    res = _api(bot_token, "getChat", {"chat_id": chat_id})
+    if not res.get("ok"):
+        return None
+    c = res["result"]
+    return {"id": str(c["id"]), "title": c.get("title") or "", "type": c.get("type")}
+
+
+def delete_quietly(bot_token: str, chat_id, message_id: int) -> None:
+    """Убрать служебную команду (/bind) из группы, если у бота есть право удалять."""
+    _api(bot_token, "deleteMessage", {"chat_id": chat_id, "message_id": message_id})

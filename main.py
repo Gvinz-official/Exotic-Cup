@@ -433,6 +433,23 @@ def bot_callback(cq: dict) -> dict:
     return answer(note)
 
 
+def bot_bind_group(chat: dict, user: dict, message_id: int | None) -> None:
+    """/bind в группе от админа (с 2FA через этот Telegram): запоминаем группу капитанов.
+    В саму группу бот ничего не пишет; подтверждение уходит в чат админов."""
+    actor = db.admin_by_tg(int(user.get("id") or 0))
+    if not actor or actor.get("is_judge"):
+        log.info("/bind в группе %s от не-админа — пропускаю", chat.get("id"))
+        return
+    title = (chat.get("title") or "").replace("|", "/")[:120]
+    db.set_setting("captain_group", f"{chat['id']}|{title}")
+    db.audit_add(actor["login"], "группа капитанов", f"{title} (через /bind)")
+    if message_id:
+        notify.delete_quietly(BOT_TOKEN, chat["id"], message_id)
+    if ADMIN_CHAT_IDS:
+        notify.send(BOT_TOKEN, ADMIN_CHAT_IDS, f"👥 Группа капитанов привязана: {title} ({chat['id']}) — {actor['login']}.\n"
+                    "Проверить, кто вступил: панель → Команды → «Проверить, кто в группе».")
+
+
 def bot_lang(user: dict) -> str | None:
     """Язык, выбранный капитаном в приложении; для остальных — None (решит язык Telegram)."""
     team = db.team_by_tg(int(user["id"])) if user.get("id") else None
@@ -474,6 +491,7 @@ BOT_ACTIONS = {"checkin": _safe(bot_checkin, lambda tg, lang="ru": tr(lang, "ret
                "lang": _safe(bot_lang, None),
                "rules": _safe(bot_rules, None),
                "rules_file": _safe(bot_rules_file, None),
+               "bind_group": _safe(bot_bind_group, None),
                "callback": _safe(bot_callback, lambda cq: {"method": "answerCallbackQuery",
                                                             "callback_query_id": cq.get("id"),
                                                             "text": "Не получилось, попробуйте ещё раз"})}
@@ -599,7 +617,9 @@ if ADMIN_PATH:
                                            lambda ch: notify.member_count(BOT_TOKEN, ch),
                                            lambda ch, png, caption: notify.upload_photo(BOT_TOKEN, ch, png, caption),
                                            lambda chat, file, caption: notify.send_file(BOT_TOKEN, chat, file, caption),
-                                           store_rules_file, scheduler.poke)
+                                           store_rules_file, scheduler.poke,
+                                           lambda chat, user: notify.member_status(BOT_TOKEN, chat, user),
+                                           lambda chat: notify.chat_info(BOT_TOKEN, chat))
     app.include_router(ADMIN_ROUTER)
 
 

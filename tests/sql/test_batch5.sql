@@ -91,3 +91,13 @@ BEGIN
   UPDATE settings SET value = 'none' WHERE key = 'bracket_state';
   UPDATE settings SET value = '1' WHERE key = 'registration_open';
 END $$;
+
+-- группа капитанов: id|название в одной настройке
+DO $$ BEGIN
+  ASSERT get_captain_group() = '', 'empty by default';
+  PERFORM set_setting('captain_group', '-1001234567890|Captains Exotic Cup Winter Edition');
+  ASSERT get_captain_group() = '-1001234567890|Captains Exotic Cup Winter Edition', 'stored';
+  ASSERT has_function_privilege('exotic_app', 'get_captain_group()', 'EXECUTE'), 'app reads';
+  ASSERT NOT has_function_privilege('public', 'get_captain_group()', 'EXECUTE'), 'public cannot';
+  PERFORM set_setting('captain_group', '');
+END $$;

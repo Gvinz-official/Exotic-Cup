@@ -686,7 +686,8 @@ CREATE OR REPLACE FUNCTION set_setting(p_key text, p_value text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
     IF p_key NOT IN ('tg_channel', 'youtube_url', 'youtube_sponsor', 'post_channel', 'streamer_mode',
-                     'rules_ru', 'rules_uz', 'prize_1', 'prize_2', 'prize_3', 'podium_ref', 'rules_file') THEN
+                     'rules_ru', 'rules_uz', 'prize_1', 'prize_2', 'prize_3', 'podium_ref', 'rules_file',
+                     'captain_group') THEN
         RAISE EXCEPTION 'Неизвестная настройка' USING ERRCODE = 'EC040';
     END IF;
     -- правила — длинный текст (лимит сообщения Telegram ~4096), остальное — до 200 символов
@@ -1493,3 +1494,11 @@ REVOKE ALL ON FUNCTION sched_add(timestamptz, text, text, boolean, text, text), 
     sched_take_due(), sched_done(bigint, boolean), sched_next() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION sched_add(timestamptz, text, text, boolean, text, text), sched_list(), sched_cancel(bigint),
     sched_take_due(), sched_done(bigint, boolean), sched_next() TO exotic_app;
+
+-- Группа капитанов в Telegram: chat_id|название (бот только проверяет, кто в ней состоит, и ничего туда не пишет)
+CREATE OR REPLACE FUNCTION get_captain_group() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+    SELECT COALESCE((SELECT value FROM settings WHERE key = 'captain_group'), '');
+$$;
+REVOKE ALL ON FUNCTION get_captain_group() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION get_captain_group() TO exotic_app;

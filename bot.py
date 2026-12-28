@@ -59,6 +59,10 @@ def handle_update(update: dict, webapp_url: str, rules: str | None = None,
     message = update.get("message") or {}
     chat = message.get("chat") or {}
     if chat.get("type") != "private":
+        # в группах бот молчит; /bind от админа только запоминает группу капитанов
+        if (chat.get("type") in ("group", "supergroup") and "bind_group" in (actions or {})
+                and _command(message.get("text") or "") == "bind"):
+            actions["bind_group"](chat, message.get("from") or {}, message.get("message_id"))
         return None
     reply = {"method": "sendMessage", "chat_id": chat["id"]}
     actions = actions or {}

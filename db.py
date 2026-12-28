@@ -399,3 +399,7 @@ def sched_done(post_id: int, ok: bool) -> None:
 
 def sched_next():
     return _call("SELECT sched_next() AS at")[0]["at"]
+
+
+def get_captain_group() -> str:
+    return _call("SELECT get_captain_group() AS v")[0]["v"] or ""

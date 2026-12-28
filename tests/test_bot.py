@@ -134,3 +134,17 @@ def test_callback_query_goes_to_callback_action():
     got = []
     r = handle_update(cq, URL, actions={"callback": lambda q: got.append(q["data"]) or {"method": "answerCallbackQuery", "text": "ok"}})
     assert got == ["rep:a:7"] and r["text"] == "ok"
+
+
+def group_msg(text, chat_type="supergroup"):
+    return {"message": {"message_id": 31, "chat": {"id": -1001, "type": chat_type, "title": "Captains"},
+                        "from": {"id": 900}, "text": text}}
+
+
+def test_bind_in_group_is_silent_and_calls_action():
+    got = []
+    actions = {"bind_group": lambda chat, user, mid: got.append((chat["id"], chat["title"], user["id"], mid))}
+    assert handle_update(group_msg("/bind@ExoticCupBot"), URL, actions=actions) is None
+    assert got == [(-1001, "Captains", 900, 31)]
+    assert handle_update(group_msg("привет всем"), URL, actions=actions) is None and len(got) == 1
+    assert handle_update(group_msg("/start"), URL, actions=actions) is None and len(got) == 1
