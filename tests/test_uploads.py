@@ -73,3 +73,28 @@ def test_send_file_uses_photo_or_document_and_reuses_file_id(monkeypatch):
     assert b'name="document"; filename="r.pdf"' in seen[-1][1]
     notify.send_file("1:x", 8, {"file_id": "DOC", "photo": False}, "x")
     assert seen[-1][0].endswith("/sendDocument") and json.loads(seen[-1][1])["document"] == "DOC"
+
+
+def test_api_helpers_return_telegram_envelope(monkeypatch):
+    """Регрессия: вторая функция _api подменяла основную, и getMe/getChatMember «ломались»."""
+    class Resp:
+        def __init__(self, body): self.body = body
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps(self.body).encode()
+
+    def fake(req, timeout=0):
+        if req.full_url.endswith("/getMe"):
+            return Resp({"ok": True, "result": {"id": 77}})
+        if req.full_url.endswith("/getChatMember"):
+            return Resp({"ok": True, "result": {"status": "administrator", "can_post_messages": True}})
+        if req.full_url.endswith("/sendMessage"):
+            return Resp({"ok": True, "result": {"message_id": 9}})
+        return Resp({"ok": True, "result": True})
+
+    monkeypatch.setattr(notify.urllib.request, "urlopen", fake)
+    import inspect
+    assert len([n for n, _ in inspect.getmembers(notify) if n == "_api"]) == 1
+    assert notify.bot_post_problem("1:x", "@ch") is None
+    assert notify.post_message("1:x", "@ch", "hi") == 9
+    assert notify.edit_text("1:x", -1, 5, "done") is True

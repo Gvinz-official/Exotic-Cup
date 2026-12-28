@@ -233,18 +233,9 @@ def send_file(bot_token: str, chat_id, file: dict, caption: str = "") -> dict | 
 
 def edit_text(bot_token: str, chat_id, message_id: int, text: str) -> bool:
     """Заменить текст сообщения бота и убрать кнопки (после решения из Telegram)."""
-    return _api(bot_token, "editMessageText",
-                {"chat_id": chat_id, "message_id": message_id, "text": text[:4096],
-                 "reply_markup": {"inline_keyboard": []}}) is not None
+    res = _api(bot_token, "editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": text[:4096],
+                                              "reply_markup": {"inline_keyboard": []}})
+    if not res.get("ok"):
+        log.warning("Не удалось обновить сообщение %s: %s", message_id, res.get("description"))
+    return bool(res.get("ok"))
 
-
-def _api(bot_token: str, method: str, payload: dict):
-    req = urllib.request.Request(f"https://api.telegram.org/bot{bot_token}/{method}", json.dumps(payload).encode(),
-                                 {"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            res = json.loads(resp.read())
-    except Exception as exc:
-        log.warning("Telegram %s: %s", method, type(exc).__name__)
-        return None
-    return res.get("result") if res.get("ok") else None
